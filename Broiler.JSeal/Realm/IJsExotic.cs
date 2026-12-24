@@ -63,8 +63,8 @@ public interface IJsExotic
 
     /// <summary>
     /// The names this object supplies beyond its ordinary properties, for <c>Object.keys</c>,
-    /// <c>for…in</c> and spread. Ordinary properties are added by the engine and must not be repeated
-    /// here.
+    /// <c>for…in</c>, spread and <c>JSON.stringify</c>. Ordinary properties are added by the engine and
+    /// must not be repeated here.
     /// </summary>
     IReadOnlyList<string> SupportedNames { get; }
 
