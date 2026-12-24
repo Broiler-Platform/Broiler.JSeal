@@ -128,6 +128,12 @@ the original receiver. Removing the ordinary property exposes the handler on sub
 The Broiler.JS provider checks ordinary presence before reading; the VM adapter declines handler
 lookups for names found on the prototype chain, complementing the VM's own-property check.
 
+**A copy of an exotic object has what the handler supplies.** `Object.assign`, an object spread, a rest
+pattern and `JSON.stringify` take the entries below `IndexedLength` and the `SupportedNames`, as
+`Object.keys` lists them, beside the ordinary properties. Broiler.JS reads the property storage of an
+ordinary object directly in the last three, so the provider's exotic object tells it not to; Broiler.VM
+always asks the object.
+
 **`IJsExotic.IndexedLength` describes a dense range.** Every index below this exclusive bound must
 be supplied by `TryGetIndex`; returning true with `undefined` represents a present entry. The range
 must be consistent during an operation, but can grow, shrink or replace values between operations.
