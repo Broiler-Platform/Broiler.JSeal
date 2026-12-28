@@ -250,6 +250,16 @@ internal sealed class BroilerJsExoticObject : JSObject
     }
 
     /// <summary>
+    /// Tells the engine that this object's own properties are not all in its property storage.
+    /// </summary>
+    /// <remarks>
+    /// <b>An object spread, a rest pattern and <c>JSON.stringify</c> would read only the storage</b>, and
+    /// the handler's names are not in it: <c>JSON.stringify(localStorage)</c> was <c>{}</c>. With this they
+    /// ask the members below, as <c>Object.keys</c> and <c>Object.assign</c> always do.
+    /// </remarks>
+    protected override bool UseObservableSpreadCopy => true;
+
+    /// <summary>
     /// The object's keys: its ordinary ones, then the names the handler supplies.
     /// </summary>
     /// <remarks>

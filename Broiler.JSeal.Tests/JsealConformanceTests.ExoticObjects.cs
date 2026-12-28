@@ -115,16 +115,19 @@ public partial class JsealConformanceTests
     /// <c>Object.getOwnPropertyNames</c> (both pass, above) and not enough for the other two.
     /// <c>Object.keys</c> implements EnumerableOwnProperties: it snapshots the own keys and then asks
     /// <c>[[GetOwnProperty]]</c> for each one, keeping only the enumerable ones — and a supported
-    /// name had no own descriptor, so it was dropped. <c>Object.assign</c>, and therefore an object
-    /// spread, filtered the same way, so a page enumerating a form's controls with
-    /// <c>Object.keys(form.elements)</c> or <c>{...form.elements}</c> got the indices and the
+    /// name had no own descriptor, so it was dropped. <c>Object.assign</c> filtered the same way, so a
+    /// page enumerating a form's controls with <c>Object.keys(form.elements)</c> got the indices and the
     /// interface's own members but none of the named controls.
     /// <c>BroilerJsExoticObject.GetOwnPropertyDescriptor</c> synthesises the descriptor now, on each
     /// ask rather than installed, and states why installing would be the shorter wrong answer.
+    /// <para>
+    /// <b>An object spread is not <c>Object.assign</c></b>, as this test took it to be: see
+    /// <see cref="ACopyOfAnExoticObjectHasItsIndicesAndItsSupportedNames"/>.
+    /// </para>
     /// </remarks>
     [Theory]
     [MemberData(nameof(EnginesDeclaring), JsCapabilities.ExoticObjects)]
-    public void AnExoticObjectsSupportedNamesReachObjectKeysAndSpread(string engine)
+    public void AnExoticObjectsSupportedNamesReachObjectKeysAndAssign(string engine)
     {
         using var realm = NewRealm(engine);
 
@@ -137,7 +140,71 @@ public partial class JsealConformanceTests
         realm.DefineValue(realm.Global, "enumerable", collection);
 
         Assert.Equal("0,1,item,named", Eval(realm, "Object.keys(enumerable).join(',')", "test:exotic-keys"));
-        Assert.Equal("0,1,item,named", Eval(realm, "Object.keys(Object.assign({}, enumerable)).join(',')", "test:exotic-spread"));
+        Assert.Equal("0,1,item,named", Eval(realm, "Object.keys(Object.assign({}, enumerable)).join(',')", "test:exotic-assign"));
+    }
+
+    /// <summary>
+    /// A copy a script makes of an exotic object has the handler's indices and supported names, whichever
+    /// way it is made.
+    /// </summary>
+    /// <remarks>
+    /// <b>Broiler.JS lost the names in a spread, a rest pattern and <c>JSON.stringify</c></b>, so that
+    /// <c>JSON.stringify(localStorage)</c> was <c>{}</c>. It reads the property storage of an object there,
+    /// unless the object says that its properties are not in it.
+    /// </remarks>
+    [Theory]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.ExoticObjects)]
+    public void ACopyOfAnExoticObjectHasItsIndicesAndItsSupportedNames(string engine)
+    {
+        using var realm = NewRealm(engine);
+        AssertHas(realm, JsCapabilities.ExoticObjects);
+
+        var collection = realm.NewExotic(new RecordingExotic());
+        realm.DefineValue(collection, "item", JsValue.String("the method"));
+        realm.DefineValue(realm.Global, "collection", collection);
+
+        const string Whole = """{"0":"element 0","1":"element 1","item":"the method","named":"named:named"}""";
+        Assert.Equal(Whole, Eval(realm, "JSON.stringify(collection)", "test:exotic-json"));
+        Assert.Equal($$"""[{"in":{{Whole}}}]""", Eval(realm, "JSON.stringify([{ in: collection }])", "test:exotic-json-nested"));
+        Assert.Equal(Whole, Eval(realm, "JSON.stringify({ ...collection })", "test:exotic-spread"));
+        Assert.Equal(Whole, Eval(realm, "JSON.stringify((function ({ ...rest }) { return rest; })(collection))", "test:exotic-rest"));
+
+        // What a pattern names is not in the rest, and what a replacer drops is not in the text.
+        Assert.Equal(
+            """{"1":"element 1","item":"the method"}""",
+            Eval(realm, "JSON.stringify((function ({ 0: first, named, ...rest }) { return rest; })(collection))", "test:exotic-rest-named"));
+        Assert.Equal(
+            """{"0":"element 0","1":"element 1","item":"the method"}""",
+            Eval(realm, "JSON.stringify(collection, function (key, value) { return key === 'named' ? undefined : value; })", "test:exotic-replacer"));
+    }
+
+    /// <summary>
+    /// The ordinary properties of an exotic object are copied by the rules for any object: symbol keys too,
+    /// hidden ones not, and a getter runs once.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.ExoticObjects)]
+    public void ACopyOfAnExoticObjectKeepsTheRulesForItsOrdinaryProperties(string engine)
+    {
+        using var realm = NewRealm(engine);
+        AssertHas(realm, JsCapabilities.ExoticObjects);
+
+        realm.DefineValue(realm.Global, "collection", realm.NewExotic(new RecordingExotic()));
+        realm.EvaluateHostScript(
+            """
+            var mark = Symbol(), reads = 0;
+            collection[mark] = 'marked';
+            Object.defineProperty(collection, 'hidden', { value: 1 });
+            Object.defineProperty(collection, 'counted', { get: function () { return ++reads; }, enumerable: true });
+            """,
+            "test:exotic-ordinary");
+
+        foreach (var copy in new[] { "{ ...collection }", "(function ({ ...rest }) { return rest; })(collection)", "Object.assign({}, collection)" })
+        {
+            Assert.Equal(
+                "marked false 1 1",
+                Eval(realm, $"(function () {{ reads = 0; var copy = {copy}; return [copy[mark], 'hidden' in copy, copy.counted, reads].join(' '); }})()", "test:exotic-copy"));
+        }
     }
 
     /// <summary>
