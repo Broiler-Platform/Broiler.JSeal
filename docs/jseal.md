@@ -130,9 +130,11 @@ lookups for names found on the prototype chain, complementing the VM's own-prope
 
 **A copy of an exotic object has what the handler supplies.** `Object.assign`, an object spread, a rest
 pattern and `JSON.stringify` take the entries below `IndexedLength` and the `SupportedNames`, as
-`Object.keys` lists them, beside the ordinary properties. Broiler.JS reads the property storage of an
-ordinary object directly in the last three, so the provider's exotic object tells it not to; Broiler.VM
-always asks the object.
+`Object.keys` lists them, beside the ordinary properties. Broiler.VM always asks the object. **Broiler.JS
+does not meet this yet:** it reads the property storage of an ordinary object directly in the last three,
+and the pinned `0.1.0-preview.11` gives a provider no way to tell it not to, so the supported names are
+missing there until a release carries
+[Broiler.JS#1244](https://github.com/Broiler-Platform/Broiler.JS/pull/1244).
 
 **`IJsExotic.IndexedLength` describes a dense range.** Every index below this exclusive bound must
 be supplied by `TryGetIndex`; returning true with `undefined` represents a present entry. The range
