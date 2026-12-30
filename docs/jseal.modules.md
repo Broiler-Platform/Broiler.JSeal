@@ -648,10 +648,12 @@ that implements `IJsHostModuleLoader`; a realm from the registered provider has 
   module request with exactly that artifact, and the profile's resolver question is answered from
   the resolutions the host gave. Identity is the realm's module registry, so every route to a key
   reaches one instance and one namespace, available as soon as `LoadAsync` completes.
-- **A handle per module costs a compilation per module.** The profile answers a handle only for an
-  artifact's root, so every other module of a new graph is linked again, rooted at itself; the realm
-  adopts the instance it already holds. Compilation is host work, outside the realm's fuel;
-  `MaxModules` and what the host agrees to load bound it.
+- **A graph costs one compilation beside the check of each text.** The profile answers a handle only for
+  an artifact's root. Since 2026-12-30 the map asks for a dependency's when the host first evaluates it
+  or reads its namespace, with an artifact rooted at it, and the realm adopts the instance it already
+  holds; before, it asked for every module of a new graph, which cost the graph's size squared and
+  exhausted the realm's allowance on a chain of 150 modules of under a kilobyte each. Compilation is
+  host work, outside the realm's fuel; `MaxModules` and what the host agrees to load bound it.
 - **Status is read from the realm.** `TryGetModuleState` answers `[[Status]]`, `[[EvaluationError]]`
   and `[[CycleRoot]]` by key, and the map maps them. Two rules are JSeal's own: a cycle member takes
   its answer from its cycle root, which owns the evaluation promise of every member; and a module
