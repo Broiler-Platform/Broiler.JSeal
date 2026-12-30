@@ -135,7 +135,8 @@ pattern and `JSON.stringify` take the entries below `IndexedLength` and the `Sup
 does not meet this yet:** it reads the property storage of an ordinary object directly in the last three,
 and the pinned `0.1.0-preview.11` gives a provider no way to tell it not to, so the supported names are
 missing there until a release carries
-[Broiler.JS#1244](https://github.com/Broiler-Platform/Broiler.JS/pull/1244).
+[Broiler.JS#1244](https://github.com/Broiler-Platform/Broiler.JS/pull/1244). A recorded gap in the
+shared exotic cases pins this, so that a fix fails the suite until the gap is removed.
 
 **`IJsExotic.IndexedLength` describes a dense range.** Every index below this exclusive bound must
 be supplied by `TryGetIndex`; returning true with `undefined` represents a present entry. The range

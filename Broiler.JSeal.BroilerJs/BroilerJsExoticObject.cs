@@ -258,7 +258,8 @@ internal sealed class BroilerJsExoticObject : JSObject
     //
     //     protected override bool UseObservableSpreadCopy => true;
     //
-    // Until then ACopyOfAnExoticObjectHasItsIndicesAndItsSupportedNames fails on this provider.
+    // Until then the conformance suite records the gap for this provider (ExoticGaps), and fails when
+    // the copies are right again, so that the entry goes with the override's return.
 
     /// <summary>
     /// The object's keys: its ordinary ones, then the names the handler supplies.
