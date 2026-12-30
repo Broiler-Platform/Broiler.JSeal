@@ -15,8 +15,14 @@ namespace Broiler.JSeal.Vm;
 /// <b>The two contracts differ in one respect and it is worth naming.</b> JSEAL's
 /// <c>SupportedNames</c> and <c>IndexedLength</c> are properties; the VM's take the realm, because
 /// a live collection may need to ask the realm something to answer them. Nothing is lost in the
-/// direction that matters - a property can always answer a method - and the realm argument is
-/// dropped here rather than being invented on the JSEAL side.
+/// direction that matters - a property can always answer a method - and no realm argument has to be
+/// invented on the JSEAL side.
+/// </para>
+/// <para>
+/// <b>What a handler raises is translated here.</b> The profile calls these members directly, so an
+/// error made by <see cref="IJsCalls.Error"/> has to become the guest's throw on the way out
+/// (<see cref="VmRealm.Raising"/>), or it passes the page's <c>try</c> and ends the evaluation. Any
+/// other exception is the host's own and goes through unchanged.
 /// </para>
 /// </remarks>
 internal class VmExoticObject : IJsHostExotic
@@ -38,51 +44,53 @@ internal class VmExoticObject : IJsHostExotic
             return false;
         }
 
-        if (!_handler.TryGetNamed(name, out var answered))
-        {
-            value = JsHostValue.Missing;
-            return false;
-        }
+        var answered = VmRealm.Raising(realm, (_handler, name), static s =>
+            s._handler.TryGetNamed(s.name, out var supplied) ? supplied : default(JsValue?));
 
-        value = VmMarshal.Unwrap(answered);
-        return true;
+        value = answered is { } found ? VmMarshal.Unwrap(found) : JsHostValue.Missing;
+        return answered is not null;
     }
 
     /// <inheritdoc />
     public bool TryGetIndex(JsHostRealm realm, uint index, out JsHostValue value)
     {
-        var length = _handler.IndexedLength;
-        if (index >= length)
+        var answered = VmRealm.Raising(realm, (_handler, index), static s =>
         {
-            value = JsHostValue.Missing;
-            return false;
-        }
-        if (!_handler.TryGetIndex(index, out var answered))
-            throw new InvalidOperationException($"IJsExotic must supply index {index} below IndexedLength ({length}).");
+            var length = s._handler.IndexedLength;
+            if (s.index >= length)
+                return default(JsValue?);
 
-        value = VmMarshal.Unwrap(answered);
-        return true;
+            return s._handler.TryGetIndex(s.index, out var supplied) ? supplied : throw Hole(s.index, length);
+        });
+
+        value = answered is { } found ? VmMarshal.Unwrap(found) : JsHostValue.Missing;
+        return answered is not null;
     }
 
     /// <inheritdoc />
     public bool TrySetNamed(JsHostRealm realm, string name, JsHostValue value) =>
-        _handler.TrySetNamed(name, VmMarshal.Wrap(value));
+        VmRealm.Raising(
+            realm, (_handler, name, value), static s => s._handler.TrySetNamed(s.name, VmMarshal.Wrap(s.value)));
 
     /// <inheritdoc />
     public System.Collections.Generic.IReadOnlyList<string> SupportedNames(JsHostRealm realm) =>
-        _handler.SupportedNames;
+        VmRealm.Raising(realm, _handler, static handler => handler.SupportedNames);
 
     /// <inheritdoc />
-    public uint IndexedLength(JsHostRealm realm)
+    public uint IndexedLength(JsHostRealm realm) => VmRealm.Raising(realm, _handler, static handler =>
     {
-        var length = _handler.IndexedLength;
+        var length = handler.IndexedLength;
         for (uint index = 0; index < length; index++)
         {
-            if (!_handler.TryGetIndex(index, out _))
-                throw new InvalidOperationException($"IJsExotic must supply index {index} below IndexedLength ({length}).");
+            if (!handler.TryGetIndex(index, out _))
+                throw Hole(index, length);
         }
+
         return length;
-    }
+    });
+
+    private static InvalidOperationException Hole(uint index, uint length) =>
+        new($"IJsExotic must supply index {index} below IndexedLength ({length}).");
 }
 
 /// <summary>

@@ -126,7 +126,8 @@ and inherited properties whose value is `undefined`, getters returning `undefine
 with only a setter. Presence is checked before reading an ordinary getter, which runs once with
 the original receiver. Removing the ordinary property exposes the handler on subsequent reads.
 The Broiler.JS provider checks ordinary presence before reading; the VM adapter declines handler
-lookups for names found on the prototype chain, complementing the VM's own-property check.
+lookups for names found on the prototype chain, complementing the VM's own-property check. An error a
+handler raises from any of its hooks, made by `Error` or `DomError`, is the page's to catch.
 
 **A copy of an exotic object has what the handler supplies.** `Object.assign`, an object spread, a rest
 pattern and `JSON.stringify` take the entries below `IndexedLength` and the `SupportedNames`, as
