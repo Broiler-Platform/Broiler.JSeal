@@ -1,10 +1,6 @@
-﻿using System.Collections.Immutable;
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 
-using Broiler.VM;
-using Broiler.VM.Abstractions;
 using Broiler.VM.Profile.JavaScript;
-using Broiler.VM.Profile.JavaScript.Compiler;
 
 namespace Broiler.JSeal.Vm;
 
@@ -17,9 +13,6 @@ namespace Broiler.JSeal.Vm;
 /// </remarks>
 public sealed class VmEngineProvider : IJsEngineProvider
 {
-    /// <summary>The caller identity this provider verifies its artifacts under.</summary>
-    private const string Caller = "broiler-jseal-vm://realm";
-
     /// <inheritdoc />
     public string Name => "broiler-vm";
 
@@ -88,160 +81,34 @@ public sealed class VmEngineProvider : IJsEngineProvider
 
         var bridge = EnableModuleContract ? new VmModuleHostBridge() : new VmHostBridge();
         var sources = new VmSourceProvider(options.AllowGuestEval);
+        var session = VmSession.Open(bridge, sources, EnableModuleContract);
 
-        var catalog = VmCatalog.CreateBuilder()
-            .Add(JavaScriptProfile.DescriptorHostingRealms(bridge))
-            .Build();
+        var capabilities = options.AllowGuestEval
+            ? Capabilities
+            : Capabilities & ~JsCapabilities.GuestEval;
 
-        var created = VmRuntime.Create(catalog, Options(sources, EnableModuleContract));
+        // NARROWED TO WHAT THE REALM ACTUALLY HAS. The profile builds ArrayBuffer and the typed
+        // arrays only for a composition that admits its binary surface; this provider asks for
+        // every surface, so they are there - but a realm is entitled to answer for itself rather
+        // than for the composition that usually builds it, and a capability that is declared
+        // where it is not true is worse than one that is absent.
+        if (!bridge.HasBinary)
+            capabilities &= ~JsCapabilities.BinaryData;
 
-        if (!created.TryGetRuntime(out var runtime))
-        {
-            throw new JsEngineException(
-                $"the Broiler.VM runtime refused creation: {created.Outcome}/{created.Reason}");
-        }
+        // AND THE SAME FOR DYNAMIC SOURCE. `eval` is behind the profile's dynamic surface the way
+        // the binary intrinsics are behind its binary one, and dynamic source is evaluated
+        // through it. Host and classic scripts are not: they go through
+        // `JsHostRealm.EvaluateScript`, which needs only the source provider VmSession registers.
+        if (bridge.Eval.Kind is not JsHostValueKind.Function)
+            capabilities &= ~JsCapabilities.GuestEval;
 
-        try
-        {
-            // THE REALM NEEDS AN INSTANCE AND AN INSTANCE NEEDS AN ARTIFACT, so the smallest legal
-            // program is compiled to make one. Nothing in it runs: what matters is that
-            // instantiating it is the moment the profile builds a realm and hands it over.
-            var compiled = JsCompiler.Compile(
-                [new JsScriptUnit("bootstrap", string.Empty, SliceParseOptions.Script, options.ForceStrictMode, Caller)],
-                [],
-                new JsCompileRequest());
+        // AND FOR CLONE: declared only when the realm cloned a value at handover.
+        if (!bridge.HasClone)
+            capabilities &= ~(JsCapabilities.StructuredClone | JsCapabilities.WorkerRealms);
 
-            if (!compiled.Succeeded || compiled.Artifact is null)
-                throw new JsEngineException("the Broiler.VM front end refused an empty program");
-
-            var descriptor = new VmArtifactDescriptor(
-                JavaScriptProfile.Id,
-                Broiler.VM.Profile.JavaScript.Format.JsFormat.FormatVersion,
-                JavaScriptProfile.WideManifest,
-                default,
-                VmCallerIdentity.FromCanonicalIdentity(Caller));
-
-            var verified = runtime.Verify(in descriptor, compiled.Artifact, CancellationToken.None);
-
-            if (!verified.TryGetArtifact(out var artifact))
-            {
-                throw new JsEngineException(
-                    $"the Broiler.VM verifier refused a bootstrap program: "
-                        + $"{verified.Outcome}/{verified.Reason}");
-            }
-
-            var instantiated = runtime.Instantiate(artifact, CancellationToken.None);
-
-            if (!instantiated.TryGetInstance(out var instance))
-            {
-                artifact.Dispose();
-
-                throw new JsEngineException(
-                    $"the Broiler.VM runtime refused to instantiate: "
-                        + $"{instantiated.Outcome}/{instantiated.Reason}");
-            }
-
-            if (bridge.Realm is null)
-            {
-                instance.Dispose();
-                artifact.Dispose();
-
-                throw new JsEngineException(
-                    "the Broiler.VM instance was created without handing over a realm, which means "
-                        + "the host-surface capability was not bound");
-            }
-
-            var capabilities = options.AllowGuestEval
-                ? Capabilities
-                : Capabilities & ~JsCapabilities.GuestEval;
-
-            // NARROWED TO WHAT THE REALM ACTUALLY HAS. The profile builds ArrayBuffer and the typed
-            // arrays only for a composition that admits its binary surface; this provider asks for
-            // every surface, so they are there - but a realm is entitled to answer for itself rather
-            // than for the composition that usually builds it, and a capability that is declared
-            // where it is not true is worse than one that is absent.
-            if (!bridge.HasBinary)
-                capabilities &= ~JsCapabilities.BinaryData;
-
-            // AND THE SAME FOR DYNAMIC SOURCE. `eval` is behind the profile's dynamic surface the way
-            // the binary intrinsics are behind its binary one, and dynamic source is evaluated
-            // through it. Host and classic scripts are not: they go through
-            // `JsHostRealm.EvaluateScript`, which needs only the source provider registered above.
-            if (bridge.Eval.Kind is not JsHostValueKind.Function)
-                capabilities &= ~JsCapabilities.GuestEval;
-
-            // AND FOR CLONE: declared only when the realm cloned a value at handover.
-            if (!bridge.HasClone)
-                capabilities &= ~(JsCapabilities.StructuredClone | JsCapabilities.WorkerRealms);
-
-            return bridge is VmModuleHostBridge moduleBridge
-                ? new VmModuleRealm(runtime, artifact, instance, moduleBridge, sources, options, capabilities, Name)
-                : new VmRealm(runtime, artifact, instance, bridge, sources, options, capabilities, Name);
-        }
-        catch
-        {
-            runtime.Dispose();
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// The runtime this provider builds: the host-surface permission, and a compiler behind
-    /// <c>eval</c>.
-    /// </summary>
-    /// <remarks>
-    /// <b>The host-surface capability is registered with a handler that does nothing, and that is
-    /// what it is.</b> The profile asks whether the slot is bound and never invokes it; registering
-    /// it is a composition saying that this runtime's realms may have host objects in them, which is
-    /// the permission the whole seam hangs on.
-    /// </remarks>
-    private static VmRuntimeCreationOptions Options(VmSourceProvider sources, bool moduleContract)
-    {
-        var ceilings = ImmutableArray.CreateBuilder<VmCeilingSpec>();
-
-        foreach (var dimension in VmBudgetDimensions.All)
-        {
-            ceilings.Add(dimension is VmBudgetDimension.LiveRuntimes
-                ? VmCeilingSpec.AdoptParentRemaining(dimension)
-                : VmCeilingSpec.AdoptProfileDefault(dimension));
-        }
-
-        var capabilities = ImmutableArray.CreateBuilder<VmCapabilityRegistration>();
-
-        capabilities.Add(VmCapabilityRegistration.Value(
-            JavaScriptProfile.HostSurfaceCapability,
-            static (VmBytes argument, out VmOpaqueRef answer) =>
-            {
-                answer = default;
-                return VmHostCallOutcome.Completed;
-            }));
-
-        capabilities.Add(VmCapabilityRegistration.ArtifactProvider(
-            JavaScriptProfile.SourceProviderCapability, sources));
-
-        // THE RESOLVER ONLY FOR A MODULE REALM. The profile asks it to confirm every resolution of
-        // a module graph before linking it (JSD-0024 section 15.1), and a realm that answers module
-        // requests from no map has none to confirm; leaving it unregistered keeps such a realm's
-        // module artifacts refused exactly as before the contract existed.
-        if (moduleContract)
-        {
-            capabilities.Add(VmCapabilityRegistration.Value(
-                JavaScriptProfile.ResolveCapability,
-                (VmBytes argument, out VmOpaqueRef answer) =>
-                {
-                    answer = default;
-                    return sources.ConfirmResolution(argument.Span) ? VmHostCallOutcome.Completed : VmHostCallOutcome.Refused;
-                }));
-        }
-
-        return new VmRuntimeCreationOptions(
-            aggregateBudget: null,
-            ceilings: ceilings.ToImmutable(),
-            maxSuspendedResidency: TimeSpan.FromMinutes(1),
-            maxLiveSuspendedOperations: 1,
-            guestLoadBounds: VmGuestLoadBoundsSpec.AdoptProfileMaxima,
-            externalSuspension: VmExternalSuspensionMode.Disabled,
-            capabilities: capabilities.ToImmutable());
+        return bridge is VmModuleHostBridge moduleBridge
+            ? new VmModuleRealm(session, moduleBridge, sources, options, capabilities, Name)
+            : new VmRealm(session, bridge, sources, options, capabilities, Name);
     }
 
     /// <summary>Registers this provider. Idempotent.</summary>

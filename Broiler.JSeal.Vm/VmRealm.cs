@@ -1,6 +1,5 @@
 ﻿using System.Runtime.ExceptionServices;
 
-using Broiler.VM;
 using Broiler.VM.Abstractions;
 using Broiler.VM.Profile.JavaScript;
 
@@ -28,9 +27,7 @@ namespace Broiler.JSeal.Vm;
 /// </remarks>
 internal partial class VmRealm : IJsRealm
 {
-    private readonly VmRuntime _runtime;
-    private readonly VmVerifiedArtifact _artifact;
-    private readonly VmInstance _instance;
+    private readonly VmSession _session;
     private readonly VmHostBridge _bridge;
     private readonly VmSourceProvider _sources;
     private readonly JsRealmOptions _options;
@@ -38,18 +35,14 @@ internal partial class VmRealm : IJsRealm
     private bool _disposed;
 
     internal VmRealm(
-        VmRuntime runtime,
-        VmVerifiedArtifact artifact,
-        VmInstance instance,
+        VmSession session,
         VmHostBridge bridge,
         VmSourceProvider sources,
         JsRealmOptions options,
         JsCapabilities capabilities,
         string engineName)
     {
-        _runtime = runtime;
-        _artifact = artifact;
-        _instance = instance;
+        _session = session;
         _bridge = bridge;
         _sources = sources;
         _options = options;
@@ -151,7 +144,7 @@ internal partial class VmRealm : IJsRealm
         };
 
         var request = new VmInvocationRequest(new VmUtf8Text(TurnEntryPoint));
-        var outcome = _instance.Invoke(in request, CancellationToken.None);
+        var outcome = _session.Instance.Invoke(in request, CancellationToken.None);
 
         failure?.Throw();
 
@@ -223,9 +216,7 @@ internal partial class VmRealm : IJsRealm
         // instance still exists, and nothing it does afterwards reaches the realm.
         _moduleMap?.Dispose();
 
-        _instance.Dispose();
-        _artifact.Dispose();
-        _runtime.Dispose();
+        _session.Dispose();
     }
 }
 
