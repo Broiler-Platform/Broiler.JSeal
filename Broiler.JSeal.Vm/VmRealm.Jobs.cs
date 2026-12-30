@@ -8,14 +8,14 @@ namespace Broiler.JSeal.Vm;
 internal partial class VmRealm
 {
     /// <inheritdoc />
-    public bool HasPendingJobs => InStep(realm => realm.HasPendingJobs);
+    public bool HasPendingJobs => InStep(static realm => realm.HasPendingJobs);
 
     /// <inheritdoc />
     public void EnqueueJob(Action job)
     {
         ArgumentNullException.ThrowIfNull(job);
 
-        InStep(realm => realm.EnqueueJob(job));
+        InStep(job, static (realm, job) => realm.EnqueueJob(job));
     }
 
     /// <inheritdoc />
@@ -24,7 +24,7 @@ internal partial class VmRealm
     /// is the number that ran, so a caller draining with a limit can tell an exhausted queue from a
     /// truncated one by asking <see cref="HasPendingJobs"/> afterwards.
     /// </remarks>
-    public int DrainJobs(int limit = 10_000) => InStep(realm => realm.DrainJobs(limit));
+    public int DrainJobs(int limit = 10_000) => InStep(limit, static (realm, limit) => realm.DrainJobs(limit));
 
     /// <summary>Create a promise through the captured intrinsic and retain its resolving functions.</summary>
     /// <remarks>
@@ -96,14 +96,14 @@ internal partial class VmRealm
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>It goes through <see cref="InStep{T}"/> like every other crossing, and that is what makes
+    /// <b>It goes through <see cref="InStep{TState, TResult}"/> like every other crossing, and that is what makes
     /// a settle from outside the guest legal at all.</b> A host settles a promise at the moment its
     /// own work finished — a response arrived, a custom element was defined — which is almost never
     /// while guest code is on the stack. The turn that opens for it is an invocation the embedder
     /// pays for.
     /// </para>
     /// <para>
-    /// <b>It inherits <see cref="InStep{T}"/>'s thread rule and does not widen it.</b> The VM realm
+    /// <b>It inherits <see cref="InStep{TState, TResult}"/>'s thread rule and does not widen it.</b> The VM realm
     /// is current only inside a step AND on the thread that opened it, so a settle from a pool
     /// thread asks the instance for a turn from that thread — which is the same thing every other
     /// member of this provider does, and is a question about the instance rather than about

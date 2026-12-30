@@ -15,7 +15,7 @@ namespace Broiler.JSeal.Vm;
 /// be touched.</b> A JSEAL realm is held by the host and called whenever the host likes; a
 /// Broiler.VM realm is valid only inside a step, on the guest's own thread, because outside one
 /// there is no meter to charge the work to and no operation to fault. Neither is wrong. What
-/// bridges them is <see cref="InStep{T}"/>: a crossing made while guest code is on the stack -
+/// bridges them is <see cref="InStep{TState, TResult}"/>: a crossing made while guest code is on the stack -
 /// which is where a DOM binding does almost all of its work - runs inline and costs nothing extra,
 /// and a crossing made between two invocations asks the profile for a turn and runs inside that.
 /// </para>
@@ -64,7 +64,19 @@ internal partial class VmRealm : IJsRealm
     public string EngineName { get; }
 
     /// <inheritdoc />
-    public JsValue Global => InStep(realm => VmMarshal.Wrap(realm.Global));
+    /// <remarks>
+    /// Taken when the profile handed the realm over. It is one object for the life of the realm, and
+    /// asking the realm for it outside a step would cost a turn.
+    /// </remarks>
+    public JsValue Global
+    {
+        get
+        {
+            ThrowIfDisposed();
+            ThrowIfInModuleHost();
+            return _bridge.Global;
+        }
+    }
 
     /// <summary>The VM realm, which is only meaningful inside a step.</summary>
     private JsHostRealm Host =>
@@ -83,30 +95,54 @@ internal partial class VmRealm : IJsRealm
     /// for a crossing made from inside a host callback.
     /// </para>
     /// <para>
-    /// <b>An exception raised inside a turn is captured and rethrown here, with its stack.</b> A
-    /// turn is an invocation, so an exception escaping it would be flattened into an outcome and a
-    /// reason, and a page's own <c>TypeError</c> would reach the bridge as "the invocation faulted".
-    /// Capturing it on the way out keeps a guest throw a guest throw.
+    /// <b>It allocates nothing in a step, and its shape is what keeps that true.</b> A DOM binding
+    /// comes through here for every property it reads, so a caller on that path passes what its
+    /// operation needs as <paramref name="state"/> and a static lambda, which the compiler caches.
+    /// The turn is a method of its own because the closure it needs would otherwise be allocated on
+    /// entry here, whichever way the test went.
     /// </para>
     /// </remarks>
-    internal T InStep<T>(Func<JsHostRealm, T> body)
+    internal TResult InStep<TState, TResult>(TState state, Func<JsHostRealm, TState, TResult> body)
     {
         ThrowIfDisposed();
         ThrowIfInModuleHost();
 
         var host = Host;
 
-        if (host.IsCurrent)
-            return Translate(body, host);
+        return host.IsCurrent ? Translate(host, state, body) : InTurn(state, body);
+    }
 
-        var result = default(T);
+    /// <summary>The same for an operation that produces nothing.</summary>
+    internal void InStep<TState>(TState state, Action<JsHostRealm, TState> body) =>
+        InStep((state, body), static (realm, crossing) =>
+        {
+            crossing.body(realm, crossing.state);
+            return true;
+        });
+
+    /// <summary>The same for an operation off the paths that must not allocate, which may capture.</summary>
+    internal T InStep<T>(Func<JsHostRealm, T> body) => InStep(body, static (realm, body) => body(realm));
+
+    /// <inheritdoc cref="InStep{T}(Func{JsHostRealm, T})"/>
+    internal void InStep(Action<JsHostRealm> body) => InStep(body, static (realm, body) => body(realm));
+
+    /// <summary>Runs one crossing in a turn of its own, for a caller outside the realm's execution.</summary>
+    /// <remarks>
+    /// <b>An exception raised inside a turn is captured and rethrown here, with its stack.</b> A
+    /// turn is an invocation, so an exception escaping it would be flattened into an outcome and a
+    /// reason, and a page's own <c>TypeError</c> would reach the bridge as "the invocation faulted".
+    /// Capturing it on the way out keeps a guest throw a guest throw.
+    /// </remarks>
+    private TResult InTurn<TState, TResult>(TState state, Func<JsHostRealm, TState, TResult> body)
+    {
+        var result = default(TResult);
         ExceptionDispatchInfo? failure = null;
 
         _bridge.Pending = asked =>
         {
             try
             {
-                result = Translate(body, asked);
+                result = Translate(asked, state, body);
             }
             catch (Exception raised)
             {
@@ -114,9 +150,7 @@ internal partial class VmRealm : IJsRealm
             }
         };
 
-        var request = new VmInvocationRequest(
-            new VmUtf8Text(System.Text.Encoding.UTF8.GetBytes(JavaScriptProfile.TurnEntryPoint)));
-
+        var request = new VmInvocationRequest(new VmUtf8Text(TurnEntryPoint));
         var outcome = _instance.Invoke(in request, CancellationToken.None);
 
         failure?.Throw();
@@ -130,12 +164,9 @@ internal partial class VmRealm : IJsRealm
         return result!;
     }
 
-    internal void InStep(Action<JsHostRealm> body) =>
-        InStep<object?>(realm =>
-        {
-            body(realm);
-            return null;
-        });
+    /// <summary>The profile's name for a turn, in the encoding a request carries.</summary>
+    private static readonly byte[] TurnEntryPoint =
+        System.Text.Encoding.UTF8.GetBytes(JavaScriptProfile.TurnEntryPoint);
 
     /// <summary>
     /// Runs a crossing and turns the VM's three failure shapes into JSEAL's two.
@@ -149,11 +180,12 @@ internal partial class VmRealm : IJsRealm
     /// this call, and turning it into an ordinary engine exception would let a <c>catch</c> in the
     /// bridge continue past a spent allowance.
     /// </remarks>
-    private static T Translate<T>(Func<JsHostRealm, T> body, JsHostRealm realm)
+    private static TResult Translate<TState, TResult>(
+        JsHostRealm realm, TState state, Func<JsHostRealm, TState, TResult> body)
     {
         try
         {
-            return body(realm);
+            return body(realm, state);
         }
         catch (JsHostThrowException thrown)
         {

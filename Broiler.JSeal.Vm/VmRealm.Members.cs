@@ -16,13 +16,10 @@ internal partial class VmRealm
 {
     /// <inheritdoc />
     public void DefineValue(
-        JsValue target, string name, JsValue value, JsPropertyFlags flags = JsPropertyFlags.Default)
-    {
-        var host = VmMarshal.Unwrap(target);
-        var converted = VmMarshal.Unwrap(value);
-
-        InStep(realm => realm.DefineValue(host, name, converted, Attributes(flags)));
-    }
+        JsValue target, string name, JsValue value, JsPropertyFlags flags = JsPropertyFlags.Default) =>
+        InStep(
+            (target: VmMarshal.Unwrap(target), name, value: VmMarshal.Unwrap(value), flags),
+            static (realm, s) => realm.DefineValue(s.target, s.name, s.value, Attributes(s.flags)));
 
     /// <inheritdoc />
     public void DefineAccessor(
@@ -34,91 +31,53 @@ internal partial class VmRealm
     {
         ArgumentNullException.ThrowIfNull(getter);
 
-        var host = VmMarshal.Unwrap(target);
-
-        InStep(realm => realm.DefineAccessor(
-            host,
-            name,
-            Trampoline(getter),
-            setter is null ? null : Trampoline(setter),
-            Attributes(flags)));
+        InStep(
+            (target: VmMarshal.Unwrap(target), name, getter: Trampoline(getter), setter: setter is null ? null : Trampoline(setter), flags),
+            static (realm, s) => realm.DefineAccessor(s.target, s.name, s.getter, s.setter, Attributes(s.flags)));
     }
 
     /// <inheritdoc />
     public void DefineIndex(
-        JsValue target, uint index, JsValue value, JsPropertyFlags flags = JsPropertyFlags.Default)
-    {
-        var host = VmMarshal.Unwrap(target);
-        var converted = VmMarshal.Unwrap(value);
-
-        InStep(realm => realm.DefineIndex(host, index, converted, Attributes(flags)));
-    }
+        JsValue target, uint index, JsValue value, JsPropertyFlags flags = JsPropertyFlags.Default) =>
+        InStep(
+            (target: VmMarshal.Unwrap(target), index, value: VmMarshal.Unwrap(value), flags),
+            static (realm, s) => realm.DefineIndex(s.target, s.index, s.value, Attributes(s.flags)));
 
     /// <inheritdoc />
-    public JsValue GetProperty(JsValue target, string name)
-    {
-        var host = VmMarshal.Unwrap(target);
-
-        return InStep(realm => VmMarshal.Wrap(realm.GetProperty(host, name)));
-    }
+    public JsValue GetProperty(JsValue target, string name) =>
+        InStep((target: VmMarshal.Unwrap(target), name), static (realm, s) => VmMarshal.Wrap(realm.GetProperty(s.target, s.name)));
 
     /// <inheritdoc />
-    public JsValue GetIndex(JsValue target, uint index)
-    {
-        var host = VmMarshal.Unwrap(target);
-
-        return InStep(realm => VmMarshal.Wrap(realm.GetIndex(host, index)));
-    }
+    public JsValue GetIndex(JsValue target, uint index) =>
+        InStep((target: VmMarshal.Unwrap(target), index), static (realm, s) => VmMarshal.Wrap(realm.GetIndex(s.target, s.index)));
 
     /// <inheritdoc />
-    public void SetProperty(JsValue target, string name, JsValue value)
-    {
-        var host = VmMarshal.Unwrap(target);
-        var converted = VmMarshal.Unwrap(value);
-
-        InStep(realm => realm.SetProperty(host, name, converted));
-    }
+    public void SetProperty(JsValue target, string name, JsValue value) =>
+        InStep(
+            (target: VmMarshal.Unwrap(target), name, value: VmMarshal.Unwrap(value)),
+            static (realm, s) => realm.SetProperty(s.target, s.name, s.value));
 
     /// <inheritdoc />
-    public bool HasProperty(JsValue target, string name)
-    {
-        var host = VmMarshal.Unwrap(target);
-
-        return InStep(realm => realm.HasProperty(host, name));
-    }
+    public bool HasProperty(JsValue target, string name) =>
+        InStep((target: VmMarshal.Unwrap(target), name), static (realm, s) => realm.HasProperty(s.target, s.name));
 
     /// <inheritdoc />
-    public bool DeleteProperty(JsValue target, string name)
-    {
-        var host = VmMarshal.Unwrap(target);
-
-        return InStep(realm => realm.DeleteProperty(host, name));
-    }
+    public bool DeleteProperty(JsValue target, string name) =>
+        InStep((target: VmMarshal.Unwrap(target), name), static (realm, s) => realm.DeleteProperty(s.target, s.name));
 
     /// <inheritdoc />
-    public IReadOnlyList<string> OwnPropertyNames(JsValue target)
-    {
-        var host = VmMarshal.Unwrap(target);
-
-        return InStep(realm => realm.OwnPropertyNames(host));
-    }
+    public IReadOnlyList<string> OwnPropertyNames(JsValue target) =>
+        InStep(VmMarshal.Unwrap(target), static (realm, target) => realm.OwnPropertyNames(target));
 
     /// <inheritdoc />
-    public void SetPrototype(JsValue target, JsValue prototype)
-    {
-        var host = VmMarshal.Unwrap(target);
-        var link = VmMarshal.Unwrap(prototype);
-
-        InStep(realm => realm.SetPrototype(host, link));
-    }
+    public void SetPrototype(JsValue target, JsValue prototype) =>
+        InStep(
+            (target: VmMarshal.Unwrap(target), prototype: VmMarshal.Unwrap(prototype)),
+            static (realm, s) => realm.SetPrototype(s.target, s.prototype));
 
     /// <inheritdoc />
-    public JsValue GetPrototype(JsValue target)
-    {
-        var host = VmMarshal.Unwrap(target);
-
-        return InStep(realm => VmMarshal.Wrap(realm.GetPrototype(host)));
-    }
+    public JsValue GetPrototype(JsValue target) =>
+        InStep(VmMarshal.Unwrap(target), static (realm, target) => VmMarshal.Wrap(realm.GetPrototype(target)));
 
     /// <summary>JSEAL's attribute bits as the VM realm spells them.</summary>
     private static JsHostPropertyFlags Attributes(JsPropertyFlags flags)

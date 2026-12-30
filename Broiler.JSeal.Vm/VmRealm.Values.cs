@@ -13,22 +13,20 @@ namespace Broiler.JSeal.Vm;
 internal partial class VmRealm
 {
     /// <inheritdoc />
-    public JsValue NewObject() => InStep(realm => VmMarshal.Wrap(realm.NewObject()));
+    public JsValue NewObject() => InStep(static realm => VmMarshal.Wrap(realm.NewObject()));
 
     /// <inheritdoc />
-    public JsValue NewArray(ReadOnlySpan<JsValue> elements = default)
-    {
-        var converted = VmMarshal.UnwrapAll(elements);
-
-        return InStep(realm => VmMarshal.Wrap(realm.NewArray(converted)));
-    }
+    public JsValue NewArray(ReadOnlySpan<JsValue> elements = default) =>
+        InStep(VmMarshal.UnwrapAll(elements), static (realm, elements) => VmMarshal.Wrap(realm.NewArray(elements)));
 
     /// <inheritdoc />
     public JsValue NewMethod(string name, JsNativeFunction body, int length = 0)
     {
         ArgumentNullException.ThrowIfNull(body);
 
-        return InStep(realm => VmMarshal.Wrap(realm.NewMethod(name, Trampoline(body), length)));
+        return InStep(
+            (name, body: Trampoline(body), length),
+            static (realm, s) => VmMarshal.Wrap(realm.NewMethod(s.name, s.body, s.length)));
     }
 
     /// <inheritdoc />
@@ -36,7 +34,9 @@ internal partial class VmRealm
     {
         ArgumentNullException.ThrowIfNull(body);
 
-        return InStep(realm => VmMarshal.Wrap(realm.NewConstructor(name, Trampoline(body), length)));
+        return InStep(
+            (name, body: Trampoline(body), length),
+            static (realm, s) => VmMarshal.Wrap(realm.NewConstructor(s.name, s.body, s.length)));
     }
 
     /// <inheritdoc />
@@ -460,20 +460,12 @@ internal partial class VmRealm
     private static readonly JsHostValue Separator = JsHostValue.String(",");
 
     /// <inheritdoc />
-    public string ToJsString(JsValue value)
-    {
-        var converted = VmMarshal.Unwrap(value);
-
-        return InStep(realm => realm.ToJsString(converted));
-    }
+    public string ToJsString(JsValue value) =>
+        InStep(VmMarshal.Unwrap(value), static (realm, value) => realm.ToJsString(value));
 
     /// <inheritdoc />
-    public double ToNumber(JsValue value)
-    {
-        var converted = VmMarshal.Unwrap(value);
-
-        return InStep(realm => realm.ToNumber(converted));
-    }
+    public double ToNumber(JsValue value) =>
+        InStep(VmMarshal.Unwrap(value), static (realm, value) => realm.ToNumber(value));
 
     /// <inheritdoc />
     /// <remarks>

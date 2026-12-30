@@ -25,6 +25,9 @@ internal class VmHostBridge : IJsHostSurface
     /// <summary>The realm the profile handed over, or null before instantiation completed.</summary>
     internal JsHostRealm? Realm { get; private set; }
 
+    /// <summary>The realm's global object, as the handle every later crossing answers for it.</summary>
+    internal JsValue Global { get; private set; }
+
     /// <summary>
     /// The realm's <c>Promise</c>, taken before any page script could replace it.
     /// </summary>
@@ -183,6 +186,7 @@ internal class VmHostBridge : IJsHostSurface
     public virtual void OnRealmCreated(JsHostRealm realm)
     {
         Realm = realm;
+        Global = VmMarshal.Wrap(realm.Global);
         Promise = realm.GetProperty(realm.Global, "Promise");
         Proxy = realm.GetProperty(realm.Global, "Proxy");
         Eval = realm.GetProperty(realm.Global, "eval");
