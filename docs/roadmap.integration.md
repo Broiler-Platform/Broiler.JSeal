@@ -1,13 +1,13 @@
 # Host and cross-repository integration slices
 
-[Roadmap index](roadmap.md). I09 and I11 are **complete**. The VM halves of I01, I03, I05, I07,
-I11 and I12, and I14-I17, are released in Broiler.VM `0.1.0-preview.4`, pinned since 2026-09-23.
-JSeal has adopted I11, I12's VM routing and I18's VM clone against that release; I02, I04, I06 and
-I08 are still prepared only against a local candidate. I10, I12 and I18 are **partial**; I13 and I19 are not
-started. These slices concern the host surface
-and JSeal contracts; missing adapter behavior does not imply the VM lacks the underlying language
-feature. Native host API additions map primarily to VM JSP-10; modules to JSW-8; job integration
-to JSW-7. Structured clone needs explicit owning milestones in the VM ledger when scheduled.
+[Roadmap index](roadmap.md). I09 and I11 are **complete**, and so are I02, I04, I06 and I08 since
+2026-12-30, against the pinned Broiler.VM `0.1.0-preview.6`. The VM halves of I01, I03, I05, I07,
+I11 and I12, and I14-I17, are released since `0.1.0-preview.4`, against which JSeal adopted I11, I12's
+VM routing and I18's VM clone. I10, I12 and I18 are **partial**; I13 and I19 are not started. These
+slices concern the host surface and JSeal contracts; missing adapter behavior does not imply the VM
+lacks the underlying language feature. Native host API additions map primarily to VM JSP-10; modules
+to JSW-8; job integration to JSW-7. Structured clone needs explicit owning milestones in the VM
+ledger when scheduled.
 
 For every upstream API/consumer pair: first merge and verify the VM API, then make the compatible
 package available through the normal release process, then explicitly update JSeal's pins and
@@ -16,14 +16,14 @@ unavailable API reference with an unrelated adapter fix.
 
 ## I01 — Add a native VM ArrayBuffer read operation
 
-- **Status:** VM half implemented in the Broiler.VM working tree; local validation only, no package
-  yet. `JsHostRealm.TryReadArrayBuffer` copies into a new host-owned `byte[]` or a caller span, brand
+- **Status:** Released in Broiler.VM `0.1.0-preview.4`; adopted by I02.
+  `JsHostRealm.TryReadArrayBuffer` copies into a new host-owned `byte[]` or a caller span, brand
   checks the realm's own buffer type without reading any guest-writable property, and answers
   `JsHostBufferStatus` (`Copied` including empty, `NotAnArrayBuffer`, `Detached`,
   `DestinationTooSmall`). It charges one host call and then one fuel unit per byte before copying;
   exhaustion or cancellation ends with nothing written. Contract in VM JSD-0024 section 12. The CLI
-  `--host-surface` lane covers it, but no automated suite runs that lane yet. Evidence:
-  VM `docs/evidence/jseal-i01-i03/README.md`.
+  `--host-surface` lane covers it, but no automated suite runs that lane yet. Evidence: VM
+  `docs/evidence/jseal-i01-i03/README.md`.
 - **Owner / prerequisites:** VM host API; define compatibility and metering contract first.
 - **Work:** Add a bulk byte-copy operation that performs a real ArrayBuffer brand check and can
   distinguish unsupported values, empty buffers, and detached buffers according to a documented
@@ -36,16 +36,12 @@ unavailable API reference with an unrelated adapter fix.
 
 ## I02 — Adopt native buffer reads in JSeal
 
-- **Status:** Blocked on a Broiler.VM release. Adoption prepared and validated but not merged. The
-  adoption lives in `jseal-vm-next3-over-normal.patch` (placeholder pin VM `0.1.0-preview.4`); it
-  passed both configurations and the J19 candidate lane against local candidate
-  `0.1.0-preview.4.local.7`, built from the merged wave-10 VM tree and never published. It merges
-  with the VM release and pin update. Re-measured on local.7, every host-call and fuel figure equals
-  the local.5 run. `TryGetArrayBufferBytes` uses `JsHostRealm.TryReadArrayBuffer`; the guest
-  construct/join path and captures are removed. Measured on a 1 MiB read inside a step: 17.1 MB /
-  265 host calls -> 1.05 MB / 1. The new acceptance cases (replaced intrinsics, wrong brands,
-  detachment by transfer, snapshot ownership) merged now against the pinned packages and exposed a
-  Broiler.JS provider defect: its read handed out the engine's own storage. That fix is merged.
+- **Status:** Complete on 2026-12-30, against the pinned Broiler.VM `0.1.0-preview.6`.
+  `TryGetArrayBufferBytes` uses `JsHostRealm.TryReadArrayBuffer`; the guest construct/join path and its
+  captures are removed. Measured on a 1 MiB read inside a step: 17.1 MB / 265 host calls -> 1.05 MB / 1
+  ([measurement](../diagnostics/I02-I04/README.md)). The acceptance cases (replaced intrinsics, wrong
+  brands, detachment by transfer, snapshot ownership) had merged before and exposed a Broiler.JS
+  provider defect, fixed with them: its read handed out the engine's own storage.
 - **Owner / prerequisites:** JSeal VM provider; I01 package available, J19.
 - **Work:** Replace typed-array subarray/join and decimal parsing with the native read operation.
   Remove capture fields and helper constants only when no remaining path uses them. Preserve the
@@ -56,7 +52,7 @@ unavailable API reference with an unrelated adapter fix.
 
 ## I03 — Add native VM ArrayBuffer construction from bytes
 
-- **Status:** VM half implemented with I01; local validation only, no package yet.
+- **Status:** Released in Broiler.VM `0.1.0-preview.4`; adopted by I04.
   `JsHostRealm.NewArrayBuffer(ReadOnlySpan<byte>)` charges the call, the bytes and the live-bytes
   retention before allocating, builds on the intrinsic `ArrayBuffer.prototype`, and copies the
   caller's bytes; later caller mutation cannot change it, and failures answer no value.
@@ -70,16 +66,12 @@ unavailable API reference with an unrelated adapter fix.
 
 ## I04 — Adopt native buffer construction in JSeal
 
-- **Status:** Blocked on a Broiler.VM release. Adoption prepared and validated but not merged. The
-  adoption lives in `jseal-vm-next3-over-normal.patch` (placeholder pin VM `0.1.0-preview.4`); it
-  passed both configurations and the J19 candidate lane against local candidate
-  `0.1.0-preview.4.local.7`, built from the merged wave-10 VM tree and never published. It merges
-  with the VM release and pin update. Re-measured on local.7, every host-call and fuel figure equals
-  the local.5 run. `NewArrayBuffer` uses `JsHostRealm.NewArrayBuffer`; all binary intrinsic captures
-  are removed and BinaryData is decided by performing the native operation once. Measured on a 1 MiB
-  construct inside a step: 79.0 MB / 266 host calls -> 1.05 MB / 1. On Broiler.JS a mint after the
-  page replaced the `ArrayBuffer` global takes the page's prototype, recorded as a provider gap in
-  the test.
+- **Status:** Complete on 2026-12-30, against the pinned Broiler.VM `0.1.0-preview.6`. `NewArrayBuffer`
+  uses `JsHostRealm.NewArrayBuffer`; all binary intrinsic captures are removed, and BinaryData is decided
+  by performing the native operations once when the realm is handed over. Measured on a 1 MiB construct
+  inside a step: 79.0 MB / 266 host calls -> 1.05 MB / 1
+  ([measurement](../diagnostics/I02-I04/README.md)). Outside a step the bytes are copied once more,
+  because a turn runs on the guest's thread, where the caller's span may not go.
 - **Owner / prerequisites:** JSeal VM provider; I03 package available, J19; coordinate with I02.
 - **Work:** Remove the guest ArrayBuffer/Uint8Array construction and per-byte JsHostValue chunks from
   NewArrayBuffer. Delete the now-unused binary intrinsic capture machinery after both paths migrate.
@@ -90,8 +82,8 @@ unavailable API reference with an unrelated adapter fix.
 
 ## I05 — Add a VM host exotic-deletion hook
 
-- **Status:** VM half implemented in the Broiler.VM working tree; local validation only, no package
-  yet. Optional `IJsHostExoticDeletion.TryDeleteNamed` (existing `IJsHostExotic` implementers are
+- **Status:** Released in Broiler.VM `0.1.0-preview.4`; adopted by I06. Optional
+  `IJsHostExoticDeletion.TryDeleteNamed` (existing `IJsHostExotic` implementers are
   unaffected) is offered every non-index string key once per deletion, on every route, before the
   ordinary deletion, whose result `delete` returns - matching JSeal's `IJsExoticDelete` contract.
   Index and symbol keys never reach it; handler exceptions translate like host function bodies. No
@@ -109,14 +101,11 @@ unavailable API reference with an unrelated adapter fix.
 
 ## I06 — Remove JSeal's deletion Proxy workaround
 
-- **Status:** Blocked on a Broiler.VM release. Adoption prepared and validated but not merged. The
-  adoption lives in `jseal-vm-next3-over-normal.patch` (placeholder pin VM `0.1.0-preview.4`); it
-  passed both configurations and the J19 candidate lane against local candidate
-  `0.1.0-preview.4.local.7`, built from the merged wave-10 VM tree and never published. It merges
-  with the VM release and pin update. A `VmDeletingExoticObject` implements `IJsHostExoticDeletion`
-  for handlers that declare `IJsExoticDelete`; the Deleting Proxy, its trap and the Proxy/Reflect
-  captures are removed. New boundary and replaced-intrinsic cases pass on both providers and merged
-  against the pinned packages.
+- **Status:** Complete on 2026-12-30, against the pinned Broiler.VM `0.1.0-preview.6`. A
+  `VmDeletingExoticObject` implements `IJsHostExoticDeletion` for handlers that declare
+  `IJsExoticDelete`; the `deleteProperty` trap and the `Reflect.deleteProperty` capture are removed. The
+  boundary and replaced-intrinsic cases had merged before and pass on both providers. A `Proxy` remains
+  only for handlers that declare `IJsExoticIndexedSet`, until I19.
 - **Owner / prerequisites:** JSeal VM provider; I05 package available, J19.
 - **Work:** Implement the native optional deletion hook in VmExoticObject. Remove Deleting, the
   delete trap, and now-unused Proxy/Reflect captures. Preserve identity and method/property behavior.
@@ -127,7 +116,7 @@ unavailable API reference with an unrelated adapter fix.
 
 ## I07 — Add native VM promise capability creation
 
-- **Status:** VM half implemented with I05; local validation only, no package yet.
+- **Status:** Released in Broiler.VM `0.1.0-preview.4`; adopted by I08.
   `JsHostRealm.NewPromiseCapability`/`ResolvePromise`/`RejectPromise` create a genuine realm promise
   on the intrinsic prototype and settle it through the engine's own resolve procedure; reactions run
   only from the job queue; first settlement wins (`AlreadyResolved` afterwards). Settlement is valid
@@ -145,14 +134,11 @@ unavailable API reference with an unrelated adapter fix.
 
 ## I08 — Adopt native promise creation in JSeal
 
-- **Status:** Blocked on a Broiler.VM release. Adoption prepared and validated but not merged. The
-  adoption lives in `jseal-vm-next3-over-normal.patch` (placeholder pin VM `0.1.0-preview.4`); it
-  passed both configurations and the J19 candidate lane against local candidate
-  `0.1.0-preview.4.local.7`, built from the merged wave-10 VM tree and never published. It merges
-  with the VM release and pin update. `NewPromise` uses
-  `NewPromiseCapability`/`ResolvePromise`/`RejectPromise`. New first-settlement, thenable and
-  disposal cases merged against the pinned packages and exposed a VM provider defect (settling with
-  `Missing` passed the engine's hole marker, so no reaction ran); that fix is merged.
+- **Status:** Complete on 2026-12-30, against the pinned Broiler.VM `0.1.0-preview.6`. `NewPromise` uses
+  `NewPromiseCapability`/`ResolvePromise`/`RejectPromise`; the captured constructor and the temporary
+  executor are removed. The first-settlement, thenable and disposal cases had merged before and exposed
+  a VM provider defect, fixed with them: settling with `Missing` passed the engine's hole marker, so no
+  reaction ran.
 - **Owner / prerequisites:** JSeal VM provider; I07 package available, J11, J19.
 - **Work:** Replace the captured Promise constructor and temporary executor function with the native
   promise operation. Keep the existing public resolve/reject delegates and their documented lifetime.
@@ -400,10 +386,10 @@ unavailable API reference with an unrelated adapter fix.
 ## I19 — Add a VM host exotic indexed-set hook
 
 - **Status:** Not started. JSeal's `IJsExoticIndexedSet` (an indexed property setter, for
-  `HTMLOptionsCollection` and `HTMLSelectElement`) is served on the VM provider by a `set` trap on the
-  same internal `Proxy` I06 removes for deletion, with `Reflect.set` captured at realm creation for the
-  writes the handler declines. Until the VM offers a native hook, I06 can remove the `Proxy` only for
-  handlers that do not declare `IJsExoticIndexedSet`.
+  `HTMLOptionsCollection` and `HTMLSelectElement`) is served on the VM provider by a `set` trap on an
+  internal `Proxy`, with `Reflect.set` captured at realm creation for the writes the handler declines.
+  I06 removed the `Proxy` for every handler that does not declare `IJsExoticIndexedSet`, so this is its
+  last use.
 - **Owner / prerequisites:** VM host API; the I05 shape (an optional interface on the exotic handler).
 - **Work:** Offer every array-index write whose receiver is the exotic object itself to an optional
   handler interface, before the ordinary assignment, whose result decides whether it happens. Handler

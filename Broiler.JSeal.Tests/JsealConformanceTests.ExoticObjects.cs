@@ -219,9 +219,8 @@ public partial class JsealConformanceTests
     /// </para>
     /// <para>
     /// <b>The two providers reach it by different routes and must not be distinguishable here.</b>
-    /// One overrides the virtual its engine dispatches a deletion through; the other has no such
-    /// hook on its host-object surface and puts the object behind the realm's own <c>Proxy</c> with
-    /// a single <c>deleteProperty</c> trap. This test names neither.
+    /// One overrides the virtual its engine dispatches a deletion through; the other implements the
+    /// deletion hook of its host-object surface. This test names neither.
     /// </para>
     /// </remarks>
     [Theory]
@@ -260,8 +259,8 @@ public partial class JsealConformanceTests
     /// <remarks>
     /// <b>The two engines route an integer-index key away from the named hooks by different
     /// machinery, and this pins that they agree.</b> One dispatches it to a separate indexed
-    /// virtual; the other hands its proxy trap the string <c>"7"</c> like any other key, so the
-    /// provider filters it. Without the filter <c>delete area[7]</c> would remove an item under one
+    /// virtual; the other sees the string <c>"7"</c> like any other key, and filters it before it
+    /// asks. Without the filter <c>delete area[7]</c> would remove an item under one
     /// engine and not the other, which is worse than the gap they share - and that gap is why
     /// <c>WebStorageTests.ADigitOnlyKeyIsANamedPropertyLikeAnyOther</c> is still skipped.
     /// </remarks>
@@ -288,12 +287,10 @@ public partial class JsealConformanceTests
     /// A symbol-keyed deletion works and is not offered to the handler.
     /// </summary>
     /// <remarks>
-    /// <b>It is here because one provider's route can silently drop it.</b> That provider's trap is
-    /// handed every key kind the guest can delete by, and the host surface it would naturally
-    /// forward through deletes by string name only - so a symbol-keyed deletion routed that way
-    /// would answer <see langword="true"/> and remove nothing, with the proxy's own invariant check
-    /// unable to catch it because the property is configurable. Forwarding through the captured
-    /// <c>Reflect.deleteProperty</c> is what closes it.
+    /// <b>It is here because a provider that needs a proxy for this can silently drop it.</b> A trap
+    /// is handed every key kind the guest can delete by, and a host surface that deletes by string
+    /// name only would answer <see langword="true"/> for a symbol and remove nothing, with the
+    /// proxy's own invariant check unable to catch it because the property is configurable.
     /// </remarks>
     [Theory]
     [MemberData(nameof(EnginesDeclaring), JsCapabilities.ExoticObjects)]

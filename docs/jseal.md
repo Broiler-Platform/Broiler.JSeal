@@ -155,9 +155,8 @@ read would find before the handler. The handler refuses by throwing an exception
 `DomError`, and the script sees it in sloppy code too, because WebIDL converts the value before the
 setter runs. A write to an object that only inherits from this one, a deletion and
 `Object.defineProperty` are not offered. The Broiler.JS provider asks the handler in its exotic
-object's indexed write; the VM provider mints the object behind a `Proxy` whose `set` trap asks it --
-the `Proxy` the delete hook already uses -- because the VM host surface has no indexed write hook
-(I19 in the integration roadmap).
+object's indexed write; the VM provider mints the object behind a `Proxy` whose `set` trap asks it,
+because the VM host surface has no indexed write hook (I19 in the integration roadmap).
 
 **Not yet: what an indexed setter changes about the entries themselves.** WebIDL gives the indices of
 an object with an indexed setter `writable: true`, and its `[[Delete]]` answers false for an index in
@@ -381,8 +380,9 @@ calling `Clone`. The Broiler.JS rows are an upstream clone fix taken through a p
 
 The [VM provider](../Broiler.JSeal.Vm/VmEngineProvider.cs) owns one runtime, verified bootstrap artifact
 and instance per realm. It reuses the active execution step for callbacks and opens a host turn for
-external calls. Promise creation uses the captured intrinsic constructor without source evaluation.
-Binary operations and some exotic behavior also use captured intrinsics. Clone refuses
+external calls. Promises, buffer reads and writes, and deletions on an exotic object are operations of
+the profile's host surface and reach no global a page can replace; an indexed setter goes through
+`Proxy` and `Reflect.set`, both captured when the realm was created. Clone refuses
 StructuredClone, Detach and Adopt refuse WorkerRealms, and ClassifyTransferable returns
 NotTransferable on a live VM realm. These mechanisms
 do not expand the threading contract or provide unhandled-rejection reporting.

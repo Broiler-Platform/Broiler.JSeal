@@ -19,7 +19,7 @@ namespace Broiler.JSeal.Vm;
 /// dropped here rather than being invented on the JSEAL side.
 /// </para>
 /// </remarks>
-internal sealed class VmExoticObject : IJsHostExotic
+internal class VmExoticObject : IJsHostExotic
 {
     private readonly IJsExotic _handler;
 
@@ -85,3 +85,19 @@ internal sealed class VmExoticObject : IJsHostExotic
     }
 }
 
+/// <summary>
+/// The same for a handler that also completes deletions, which the profile asks for by interface when
+/// the object is minted.
+/// </summary>
+/// <remarks>
+/// The profile offers every name once per deletion, whichever route performs it, before the ordinary
+/// deletion whose answer <c>delete</c> gives: the order <see cref="IJsExoticDelete"/> specifies. An array
+/// index and a symbol are never offered.
+/// </remarks>
+internal sealed class VmDeletingExoticObject(IJsExotic handler, IJsExoticDelete deleter)
+    : VmExoticObject(handler), IJsHostExoticDeletion
+{
+    /// <inheritdoc />
+    public bool TryDeleteNamed(JsHostRealm realm, string name) =>
+        VmRealm.Raising(realm, (deleter, name), static s => s.deleter.TryDeleteNamed(s.name));
+}

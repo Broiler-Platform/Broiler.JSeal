@@ -5,6 +5,7 @@ using System.Text.Json;
 using Broiler.JSeal;
 using Broiler.JSeal.Vm;
 using Broiler.VM;
+using Broiler.VM.Abstractions;
 using Broiler.VM.Profile.JavaScript;
 
 if (args.Length != 2)

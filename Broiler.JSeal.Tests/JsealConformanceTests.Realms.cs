@@ -419,8 +419,8 @@ public partial class JsealConformanceTests
     /// A buffer survives a round trip larger than one host crossing per byte would allow.
     /// </summary>
     /// <remarks>
-    /// <b>This is a budget test wearing a correctness test's clothes, and it is here because one
-    /// provider has no binary member on its host surface.</b> That provider reaches its realm's
+    /// <b>This is a budget test wearing a correctness test's clothes, and it is here because a
+    /// provider may have no binary member on its host surface.</b> Such a provider reaches its realm's
     /// <c>ArrayBuffer</c> intrinsic, and the obvious way to fill one - a crossing per byte - is not
     /// merely slow: every crossing of that host surface charges against a host-call allowance, and
     /// spending it aborts the program terminally rather than raising anything a page could catch. A
@@ -526,8 +526,8 @@ public partial class JsealConformanceTests
     /// view of other bytes, or of more bytes than the chunk, which overran the host's array.
     /// </para>
     /// <para>
-    /// The chunk view is constructed directly with the pinned <c>Uint8Array</c> over the buffer,
-    /// offset and length, and that construction consults no species.
+    /// A provider that needs a view constructs it with the pinned <c>Uint8Array</c> over the buffer,
+    /// offset and length, which consults no species; one whose host surface reads the bytes needs none.
     /// </para>
     /// </remarks>
     [Theory]

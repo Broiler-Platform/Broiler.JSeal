@@ -175,6 +175,7 @@ internal partial class VmRealm : IJsRealm
     /// </remarks>
     private static TResult Translate<TState, TResult>(
         JsHostRealm realm, TState state, Func<JsHostRealm, TState, TResult> body)
+        where TState : allows ref struct
     {
         try
         {

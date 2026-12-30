@@ -27,6 +27,12 @@ WorkerRealms still undeclared); and the VM module adapter (I11) with `import()` 
 half) was re-created against the release, all 47 module cases passing on broiler-vm. Still open:
 `import()` through the Broiler.JS adapter, WorkerRealms, and I13.
 
+**Update 2026-12-30: native VM host operations adopted.** I02, I04, I06 and I08 are complete against the
+pinned Broiler.VM `0.1.0-preview.6`: the VM provider uses the profile's own operations for buffers,
+promises and deletions, which meets wave D's exit gate. The captured `Promise` and binary intrinsics,
+the chunked transfer and the deletion `Proxy` are gone; a `Proxy` remains only for indexed setters
+(I19).
+
 **Where the prepared adoption is.** Several statuses below name a patch file, such as
 `jseal-vm-next3-over-normal.patch`. Those are not in this repository and are not meant to be: they
 hold the code that only compiles against Broiler.VM host APIs no package carries yet, kept outside

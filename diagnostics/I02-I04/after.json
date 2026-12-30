@@ -1,0 +1,744 @@
+{
+  "phase": "after",
+  "timestampUtc": "2026-12-30T20:32:00.3363435+00:00",
+  "framework": ".NET 10.0.16",
+  "os": "Ubuntu 24.04.5 LTS",
+  "architecture": "X64",
+  "tieredCompilation": "0",
+  "samples": 3,
+  "providerSha256": "e63b8f41952b62ae42b899a8a5d218517a0196c057920ef80664d0f537239538",
+  "valuesSourceSha256": "11fdfad5e2b8b50dbced70caabd50b4df38b540b7315ad02c3ed9bf35c76b961",
+  "vmAssembly": "Broiler.VM.Profile.JavaScript, Version=0.1.0.0, Culture=neutral, PublicKeyToken=null",
+  "vmInformationalVersion": "0.1.0-preview.6\u002B8e06db150ebe6f4e32d30256847457ef8defb78c",
+  "vmAssemblySha256": "9c511288a30fe7684a440e254188db81764f0e1a2fed87fe68c4bd571c94c00c",
+  "measurements": [
+    {
+      "size": 0,
+      "operation": "read",
+      "mode": "host-turn",
+      "iterations": 64,
+      "allocatedBytes": [
+        126672,
+        126464,
+        126464
+      ],
+      "bytesPerOperation": [
+        1979.25,
+        1976,
+        1976
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "size": 0,
+      "operation": "read",
+      "mode": "in-step",
+      "iterations": 64,
+      "allocatedBytes": [
+        0,
+        0,
+        0
+      ],
+      "bytesPerOperation": [
+        0,
+        0,
+        0
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "size": 0,
+      "operation": "construct",
+      "mode": "host-turn",
+      "iterations": 64,
+      "allocatedBytes": [
+        150208,
+        150224,
+        139776
+      ],
+      "bytesPerOperation": [
+        2347,
+        2347.25,
+        2184
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "size": 0,
+      "operation": "construct",
+      "mode": "in-step",
+      "iterations": 64,
+      "allocatedBytes": [
+        28448,
+        18536,
+        13312
+      ],
+      "bytesPerOperation": [
+        444.5,
+        289.625,
+        208
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "size": 1,
+      "operation": "read",
+      "mode": "host-turn",
+      "iterations": 64,
+      "allocatedBytes": [
+        128512,
+        128512,
+        128512
+      ],
+      "bytesPerOperation": [
+        2008,
+        2008,
+        2008
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        3,
+        3,
+        3
+      ]
+    },
+    {
+      "size": 1,
+      "operation": "read",
+      "mode": "in-step",
+      "iterations": 64,
+      "allocatedBytes": [
+        2048,
+        2048,
+        2048
+      ],
+      "bytesPerOperation": [
+        32,
+        32,
+        32
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        3,
+        3,
+        3
+      ]
+    },
+    {
+      "size": 1,
+      "operation": "construct",
+      "mode": "host-turn",
+      "iterations": 64,
+      "allocatedBytes": [
+        147552,
+        168144,
+        142336
+      ],
+      "bytesPerOperation": [
+        2305.5,
+        2627.25,
+        2224
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        5,
+        5,
+        5
+      ]
+    },
+    {
+      "size": 1,
+      "operation": "construct",
+      "mode": "in-step",
+      "iterations": 64,
+      "allocatedBytes": [
+        18616,
+        19048,
+        13824
+      ],
+      "bytesPerOperation": [
+        290.875,
+        297.625,
+        216
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        5,
+        5,
+        5
+      ]
+    },
+    {
+      "size": 64,
+      "operation": "read",
+      "mode": "host-turn",
+      "iterations": 64,
+      "allocatedBytes": [
+        132096,
+        132096,
+        132096
+      ],
+      "bytesPerOperation": [
+        2064,
+        2064,
+        2064
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        66,
+        66,
+        66
+      ]
+    },
+    {
+      "size": 64,
+      "operation": "read",
+      "mode": "in-step",
+      "iterations": 64,
+      "allocatedBytes": [
+        5632,
+        5632,
+        5632
+      ],
+      "bytesPerOperation": [
+        88,
+        88,
+        88
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        66,
+        66,
+        66
+      ]
+    },
+    {
+      "size": 64,
+      "operation": "construct",
+      "mode": "host-turn",
+      "iterations": 64,
+      "allocatedBytes": [
+        154720,
+        154728,
+        149504
+      ],
+      "bytesPerOperation": [
+        2417.5,
+        2417.625,
+        2336
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        68,
+        68,
+        68
+      ]
+    },
+    {
+      "size": 64,
+      "operation": "construct",
+      "mode": "in-step",
+      "iterations": 64,
+      "allocatedBytes": [
+        63264,
+        22632,
+        17408
+      ],
+      "bytesPerOperation": [
+        988.5,
+        353.625,
+        272
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        68,
+        68,
+        68
+      ]
+    },
+    {
+      "size": 8000,
+      "operation": "read",
+      "mode": "host-turn",
+      "iterations": 16,
+      "allocatedBytes": [
+        160000,
+        160000,
+        160000
+      ],
+      "bytesPerOperation": [
+        10000,
+        10000,
+        10000
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        8002,
+        8002,
+        8002
+      ]
+    },
+    {
+      "size": 8000,
+      "operation": "read",
+      "mode": "in-step",
+      "iterations": 16,
+      "allocatedBytes": [
+        128384,
+        128384,
+        128384
+      ],
+      "bytesPerOperation": [
+        8024,
+        8024,
+        8024
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        8002,
+        8002,
+        8002
+      ]
+    },
+    {
+      "size": 8000,
+      "operation": "construct",
+      "mode": "host-turn",
+      "iterations": 16,
+      "allocatedBytes": [
+        292496,
+        292712,
+        291328
+      ],
+      "bytesPerOperation": [
+        18281,
+        18294.5,
+        18208
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        8004,
+        8004,
+        8004
+      ]
+    },
+    {
+      "size": 8000,
+      "operation": "construct",
+      "mode": "in-step",
+      "iterations": 16,
+      "allocatedBytes": [
+        132072,
+        132712,
+        131328
+      ],
+      "bytesPerOperation": [
+        8254.5,
+        8294.5,
+        8208
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        8004,
+        8004,
+        8004
+      ]
+    },
+    {
+      "size": 8001,
+      "operation": "read",
+      "mode": "host-turn",
+      "iterations": 16,
+      "allocatedBytes": [
+        160128,
+        160128,
+        160128
+      ],
+      "bytesPerOperation": [
+        10008,
+        10008,
+        10008
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        8003,
+        8003,
+        8003
+      ]
+    },
+    {
+      "size": 8001,
+      "operation": "read",
+      "mode": "in-step",
+      "iterations": 16,
+      "allocatedBytes": [
+        128512,
+        128512,
+        128512
+      ],
+      "bytesPerOperation": [
+        8032,
+        8032,
+        8032
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        8003,
+        8003,
+        8003
+      ]
+    },
+    {
+      "size": 8001,
+      "operation": "construct",
+      "mode": "host-turn",
+      "iterations": 16,
+      "allocatedBytes": [
+        292752,
+        292968,
+        291584
+      ],
+      "bytesPerOperation": [
+        18297,
+        18310.5,
+        18224
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        8005,
+        8005,
+        8005
+      ]
+    },
+    {
+      "size": 8001,
+      "operation": "construct",
+      "mode": "in-step",
+      "iterations": 16,
+      "allocatedBytes": [
+        132200,
+        132840,
+        131456
+      ],
+      "bytesPerOperation": [
+        8262.5,
+        8302.5,
+        8216
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        8005,
+        8005,
+        8005
+      ]
+    },
+    {
+      "size": 65536,
+      "operation": "read",
+      "mode": "host-turn",
+      "iterations": 8,
+      "allocatedBytes": [
+        540288,
+        540288,
+        540288
+      ],
+      "bytesPerOperation": [
+        67536,
+        67536,
+        67536
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        65538,
+        65538,
+        65538
+      ]
+    },
+    {
+      "size": 65536,
+      "operation": "read",
+      "mode": "in-step",
+      "iterations": 8,
+      "allocatedBytes": [
+        524480,
+        524480,
+        524480
+      ],
+      "bytesPerOperation": [
+        65560,
+        65560,
+        65560
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        65538,
+        65538,
+        65538
+      ]
+    },
+    {
+      "size": 65536,
+      "operation": "construct",
+      "mode": "host-turn",
+      "iterations": 8,
+      "allocatedBytes": [
+        1066664,
+        1066984,
+        1066240
+      ],
+      "bytesPerOperation": [
+        133333,
+        133373,
+        133280
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        65540,
+        65540,
+        65540
+      ]
+    },
+    {
+      "size": 65536,
+      "operation": "construct",
+      "mode": "in-step",
+      "iterations": 8,
+      "allocatedBytes": [
+        526696,
+        525952,
+        527336
+      ],
+      "bytesPerOperation": [
+        65837,
+        65744,
+        65917
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        65540,
+        65540,
+        65540
+      ]
+    },
+    {
+      "size": 1048576,
+      "operation": "read",
+      "mode": "host-turn",
+      "iterations": 1,
+      "allocatedBytes": [
+        1050576,
+        1050576,
+        1050552
+      ],
+      "bytesPerOperation": [
+        1050576,
+        1050576,
+        1050552
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        1048578,
+        1048578,
+        1048578
+      ]
+    },
+    {
+      "size": 1048576,
+      "operation": "read",
+      "mode": "in-step",
+      "iterations": 1,
+      "allocatedBytes": [
+        1048576,
+        1048600,
+        1048600
+      ],
+      "bytesPerOperation": [
+        1048576,
+        1048600,
+        1048600
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        1048578,
+        1048578,
+        1048578
+      ]
+    },
+    {
+      "size": 1048576,
+      "operation": "construct",
+      "mode": "host-turn",
+      "iterations": 1,
+      "allocatedBytes": [
+        2099760,
+        2106832,
+        2099360
+      ],
+      "bytesPerOperation": [
+        2099760,
+        2106832,
+        2099360
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        1048580,
+        1048580,
+        1048580
+      ]
+    },
+    {
+      "size": 1048576,
+      "operation": "construct",
+      "mode": "in-step",
+      "iterations": 1,
+      "allocatedBytes": [
+        1056064,
+        1048784,
+        1048784
+      ],
+      "bytesPerOperation": [
+        1056064,
+        1048784,
+        1048784
+      ],
+      "hostCallsPerOperation": [
+        1,
+        1,
+        1
+      ],
+      "fuelPerOperation": [
+        1048580,
+        1048580,
+        1048580
+      ]
+    }
+  ]
+}

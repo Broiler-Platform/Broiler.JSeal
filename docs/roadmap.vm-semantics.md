@@ -225,7 +225,7 @@ handling intact in every new path.
   host read, or an `IndexOutOfRangeException` from an over-long view). JSeal now builds each chunk
   with the pinned `Uint8Array` constructor, which consults no species, and
   `APageThatRedefinesTypedArraySpeciesCannotChangeWhatTheHostReads` covers it; that JSeal change must
-  precede any pin update to a VM package carrying V11.
+  precede any pin update to a VM package carrying V11. Since I02 the read builds no view at all.
 - **Priority / prerequisites:** P2; V10.
 - **Work:** Use the correct species algorithms for copying versus creating a shared-buffer view.
   Preserve byte offsets and lengths and revalidate detachment at the specified points. Do not treat

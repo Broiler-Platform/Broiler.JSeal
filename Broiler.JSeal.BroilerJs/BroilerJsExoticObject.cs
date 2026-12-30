@@ -41,8 +41,8 @@ namespace Broiler.JSeal.BroilerJs;
 /// <b>A deletion takes the same order as a write and costs this provider nothing.</b> The engine
 /// dispatches <c>delete obj.name</c> to <c>Delete(in KeyString)</c>, a virtual beside the four this
 /// class already overrides, so a handler that implements <see cref="IJsExoticDelete"/> is served by
-/// one more override rather than by a different kind of object. The other provider has no such hook
-/// and reaches a deletion another way, which is why the declaration is a separate interface.
+/// one more override rather than by a different kind of object. An engine without such a hook
+/// has to reach a deletion another way, which is why the declaration is a separate interface.
 /// </para>
 /// </remarks>
 internal sealed class BroilerJsExoticObject : JSObject
