@@ -2,28 +2,33 @@
 
 This opt-in probe measures one `TryGetArrayBufferBytes` (I02) or one `NewArrayBuffer` (I04) call
 of the VM provider: managed bytes allocated, host crossings charged and fuel charged. It is not a
-timing benchmark. The retained [before](before.json) report was collected on Windows x64,
-.NET 10.0.12, with tiered compilation disabled, against the pinned Broiler.VM `0.1.0-preview.3`
-packages and the captured-intrinsic implementation (typed-array `join` and decimal parsing out,
-`%TypedArray%.prototype.set` over per-byte value chunks in).
+timing benchmark. The retained reports compare identical sizes with identical measuring code, both
+with tiered compilation disabled:
 
-The native host operations these slices adopt are not in the pinned packages, so the adoption and
-its `after` report wait for a Broiler.VM release (roadmap I02, I04). The probe is kept here so that
-the comparison is made on identical sizes with identical code.
+- [before](before.json), 2026-09-21: the captured-intrinsic implementation (typed-array `join` and
+  decimal parsing out, `%TypedArray%.prototype.set` over per-byte value chunks in) against Broiler.VM
+  `0.1.0-preview.3`, on Windows x64, .NET 10.0.12.
+- [after](after.json), 2026-12-30: the profile's own `TryReadArrayBuffer` and `NewArrayBuffer` against
+  the pinned Broiler.VM `0.1.0-preview.6`, on Linux x64, .NET 10.0.16.
+
+The two were not collected on one machine, so the old implementation was measured again beside the new
+one, on the second machine and pin: every host-call and fuel figure was the one retained here, and the
+allocations were within 0.03% from 8,000 bytes up. The difference below is the implementation's.
 
 Per operation, minimum of three samples, `in-step` mode (the call made inside a running step, which
 is how a DOM binding reaches it). `host-turn` mode, where each call opens its own turn, shows the
-same host-call and fuel figures.
+same host-call and fuel figures; a construct there allocates the buffer's size once more, because its
+bytes are copied for the guest's thread.
 
-| Bytes | Read: allocated / host calls / fuel | Construct: allocated / host calls / fuel |
-| ---: | ---: | ---: |
-| 0 | 152 / 1 / 8 | 584 / 2 / 26 |
-| 1 | 576 / 3 / 33 | 1,161 / 4 / 43 |
-| 64 | 1,856 / 3 / 96 | 5,778 / 4 / 232 |
-| 8,000 | 130,904 / 3 / 8,032 | 602,350 / 4 / 24,040 |
-| 8,001 | 131,312 / 5 / 8,057 | 602,845 / 6 / 24,057 |
-| 65,536 | 1,075,928 / 19 / 65,760 | 4,953,325 / 20 / 196,760 |
-| 1,048,576 | 17,145,104 / 265 / 1,051,752 | 78,956,912 / 266 / 3,147,602 |
+| Bytes | Read before: allocated / host calls / fuel | Read after | Construct before | Construct after |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 152 / 1 / 8 | 0 / 1 / 2 | 584 / 2 / 26 | 208 / 1 / 4 |
+| 1 | 576 / 3 / 33 | 32 / 1 / 3 | 1,161 / 4 / 43 | 216 / 1 / 5 |
+| 64 | 1,856 / 3 / 96 | 88 / 1 / 66 | 5,778 / 4 / 232 | 272 / 1 / 68 |
+| 8,000 | 130,904 / 3 / 8,032 | 8,024 / 1 / 8,002 | 602,350 / 4 / 24,040 | 8,208 / 1 / 8,004 |
+| 8,001 | 131,312 / 5 / 8,057 | 8,032 / 1 / 8,003 | 602,845 / 6 / 24,057 | 8,216 / 1 / 8,005 |
+| 65,536 | 1,075,928 / 19 / 65,760 | 65,560 / 1 / 65,538 | 4,953,325 / 20 / 196,760 | 65,744 / 1 / 65,540 |
+| 1,048,576 | 17,145,104 / 265 / 1,051,752 | 1,048,576 / 1 / 1,048,578 | 78,956,912 / 266 / 3,147,602 | 1,048,784 / 1 / 1,048,580 |
 
 ## What each measurement includes
 

@@ -126,13 +126,17 @@ and inherited properties whose value is `undefined`, getters returning `undefine
 with only a setter. Presence is checked before reading an ordinary getter, which runs once with
 the original receiver. Removing the ordinary property exposes the handler on subsequent reads.
 The Broiler.JS provider checks ordinary presence before reading; the VM adapter declines handler
-lookups for names found on the prototype chain, complementing the VM's own-property check.
+lookups for names found on the prototype chain, complementing the VM's own-property check. An error a
+handler raises from any of its hooks, made by `Error` or `DomError`, is the page's to catch.
 
 **A copy of an exotic object has what the handler supplies.** `Object.assign`, an object spread, a rest
 pattern and `JSON.stringify` take the entries below `IndexedLength` and the `SupportedNames`, as
-`Object.keys` lists them, beside the ordinary properties. Broiler.JS reads the property storage of an
-ordinary object directly in the last three, so the provider's exotic object tells it not to; Broiler.VM
-always asks the object.
+`Object.keys` lists them, beside the ordinary properties. Broiler.VM always asks the object. **Broiler.JS
+does not meet this yet:** it reads the property storage of an ordinary object directly in the last three,
+and the pinned `0.1.0-preview.11` gives a provider no way to tell it not to, so the supported names are
+missing there until a release carries
+[Broiler.JS#1244](https://github.com/Broiler-Platform/Broiler.JS/pull/1244). A recorded gap in the
+shared exotic cases pins this, so that a fix fails the suite until the gap is removed.
 
 **`IJsExotic.IndexedLength` describes a dense range.** Every index below this exclusive bound must
 be supplied by `TryGetIndex`; returning true with `undefined` represents a present entry. The range
@@ -153,9 +157,8 @@ read would find before the handler. The handler refuses by throwing an exception
 `DomError`, and the script sees it in sloppy code too, because WebIDL converts the value before the
 setter runs. A write to an object that only inherits from this one, a deletion and
 `Object.defineProperty` are not offered. The Broiler.JS provider asks the handler in its exotic
-object's indexed write; the VM provider mints the object behind a `Proxy` whose `set` trap asks it --
-the `Proxy` the delete hook already uses -- because the VM host surface has no indexed write hook
-(I19 in the integration roadmap).
+object's indexed write; the VM provider mints the object behind a `Proxy` whose `set` trap asks it,
+because the VM host surface has no indexed write hook (I19 in the integration roadmap).
 
 **Not yet: what an indexed setter changes about the entries themselves.** WebIDL gives the indices of
 an object with an indexed setter `writable: true`, and its `[[Delete]]` answers false for an index in
@@ -379,8 +382,9 @@ calling `Clone`. The Broiler.JS rows are an upstream clone fix taken through a p
 
 The [VM provider](../Broiler.JSeal.Vm/VmEngineProvider.cs) owns one runtime, verified bootstrap artifact
 and instance per realm. It reuses the active execution step for callbacks and opens a host turn for
-external calls. Promise creation uses the captured intrinsic constructor without source evaluation.
-Binary operations and some exotic behavior also use captured intrinsics. Clone refuses
+external calls. Promises, buffer reads and writes, and deletions on an exotic object are operations of
+the profile's host surface and reach no global a page can replace; an indexed setter goes through
+`Proxy` and `Reflect.set`, both captured when the realm was created. Clone refuses
 StructuredClone, Detach and Adopt refuse WorkerRealms, and ClassifyTransferable returns
 NotTransferable on a live VM realm. These mechanisms
 do not expand the threading contract or provide unhandled-rejection reporting.

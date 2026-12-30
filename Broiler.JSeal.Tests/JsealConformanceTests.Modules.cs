@@ -109,6 +109,7 @@ public partial class JsealConformanceTests
             [nameof(ARealmOpensAtMostOneMap)] = ARealmOpensAtMostOneMap,
             [nameof(ACompletedHostLoadIsStillAppliedInARealmTask)] = ACompletedHostLoadIsStillAppliedInARealmTask,
             [nameof(DisposingTheMapAbandonsItsLoads)] = DisposingTheMapAbandonsItsLoads,
+            [nameof(CancellingAWaitAbandonsThatWaitOnly)] = CancellingAWaitAbandonsThatWaitOnly,
             [nameof(ImportAttributesAreUnsupported)] = ImportAttributesAreUnsupported,
             [nameof(ModuleCodeIsStrict)] = ModuleCodeIsStrict,
             [nameof(LiveBindingsReachImporters)] = LiveBindingsReachImporters,
@@ -735,6 +736,31 @@ public partial class JsealConformanceTests
         // A late completion does nothing and does not throw.
         never.SetResult(new JsModuleSource("export const late = 1;"));
         RunUntilIdle(realm, host);
+    }
+
+    private static async Task CancellingAWaitAbandonsThatWaitOnly(IJsEngineProvider provider)
+    {
+        var host = new MemoryModuleHost().With("dep", "export const x = 1;");
+        var slow = new TaskCompletionSource<JsModuleSource>();
+        host.Deferred["mem:/main"] = slow;
+        var (realm, map, _) = OpenModules(provider, host);
+        using var owned = realm;
+
+        using var impatient = new CancellationTokenSource();
+        var abandoned = map.LoadAsync("./main", JsModuleReferrer.Host(null), impatient.Token);
+        var awaited = map.LoadAsync("./main", JsModuleReferrer.Host(null));
+
+        impatient.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await abandoned);
+
+        // The load is the map's, not the waiter's: its own token fires only on disposal.
+        Assert.True(map.HasPendingLoads);
+        Assert.False(host.LoadTokens.Single().IsCancellationRequested);
+
+        slow.SetResult(new JsModuleSource("import { x } from './dep'; export const ok = x;"));
+        RunUntilIdle(realm, host);
+        Assert.Equal(JsModuleStatus.Linked, (await awaited).Status);
+        Assert.Equal(1, host.LoadsOf("main"));
     }
 
     private static async Task ImportAttributesAreUnsupported(IJsEngineProvider provider)

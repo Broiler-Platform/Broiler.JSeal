@@ -121,9 +121,9 @@ public partial class JsealConformanceTests
     /// What a delete hook raises reaches the page as the error it is, as an indexed setter's does.
     /// </summary>
     /// <remarks>
-    /// One provider reaches both hooks through a proxy trap rather than a minted host function, and
-    /// a trap is not passed through the translation a host function gets: an error the hook raised
-    /// escaped the page's <c>try</c> and ended the evaluation.
+    /// An engine calls a hook directly rather than through a function the provider minted, so an error
+    /// the hook raises does not pass through the translation a host function gets. Without one of its
+    /// own it escaped the page's <c>try</c> and ended the evaluation.
     /// </remarks>
     [Theory]
     [MemberData(nameof(EnginesDeclaring), JsCapabilities.ExoticObjects)]
@@ -138,6 +138,74 @@ public partial class JsealConformanceTests
         Assert.Equal(
             "TypeError: locked",
             Eval(realm, "(function () { try { delete area.key; return 'no throw'; } catch (e) { return e.name + ': ' + e.message; } })()", "test:delete-refusal"));
+    }
+
+    /// <summary>The hooks every exotic handler has, for each engine that supports one.</summary>
+    public static IEnumerable<object[]> ExoticHooks =>
+        from engine in EnginesDeclaring(JsCapabilities.ExoticObjects)
+        from hook in new[]
+        {
+            nameof(IJsExotic.TryGetNamed),
+            nameof(IJsExotic.TrySetNamed),
+            nameof(IJsExotic.TryGetIndex),
+            nameof(IJsExotic.SupportedNames),
+            nameof(IJsExotic.IndexedLength),
+        }
+        select new object[] { engine[0], hook };
+
+    /// <summary>
+    /// What any other hook raises reaches the page as the error it is too: a storage area over its quota
+    /// refuses an assignment this way.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ExoticHooks))]
+    public void AnErrorAnExoticHookRaisesIsThePagesToCatch(string engine, string hook)
+    {
+        using var realm = NewRealm(engine);
+
+        AssertHas(realm, JsCapabilities.ExoticObjects);
+
+        realm.DefineValue(realm.Global, "area", realm.NewExotic(new RefusingExotic(realm, hook)));
+
+        var use = hook switch
+        {
+            nameof(IJsExotic.TryGetNamed) => "area.key",
+            nameof(IJsExotic.TrySetNamed) => "area.key = 1",
+            nameof(IJsExotic.TryGetIndex) => "area[0]",
+            _ => "Object.keys(area)",
+        };
+
+        Assert.Equal(
+            $"TypeError: {hook} refused",
+            Eval(
+                realm,
+                "(function () { try { " + use + "; return 'no throw'; } catch (e) { return e.name + ': ' + e.message; } })()",
+                "test:hook-refusal"));
+    }
+
+    /// <summary>A handler with one entry that raises a <c>TypeError</c> from the one hook it is told to.</summary>
+    private sealed class RefusingExotic(IJsRealm realm, string refused) : IJsExotic
+    {
+        public bool TryGetNamed(string name, out JsValue value)
+        {
+            value = JsValue.Missing;
+            return Answer(nameof(TryGetNamed), false);
+        }
+
+        public bool TryGetIndex(uint index, out JsValue value)
+        {
+            value = JsValue.String("entry");
+            return Answer(nameof(TryGetIndex), index == 0);
+        }
+
+        public bool TrySetNamed(string name, JsValue value) => Answer(nameof(TrySetNamed), false);
+
+        public IReadOnlyList<string> SupportedNames => Answer<IReadOnlyList<string>>(nameof(SupportedNames), []);
+
+        public uint IndexedLength => Answer(nameof(IndexedLength), 1u);
+
+        private T Answer<T>(string hook, T answer) =>
+            hook == refused ? throw realm.Error(JsErrorKind.TypeError, $"{hook} refused") : answer;
     }
 
     private sealed class RefusingDeleteExotic(IJsRealm realm) : IJsExotic, IJsExoticDelete

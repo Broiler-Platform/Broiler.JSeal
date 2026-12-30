@@ -1,4 +1,6 @@
 #if BROILER_VM_JS
+using System.Runtime.CompilerServices;
+
 using Broiler.JSeal.Vm;
 
 using Host = Broiler.JSeal.Tests.BroilerJsModuleAdapterTests.Host;
@@ -7,7 +9,7 @@ namespace Broiler.JSeal.Tests;
 
 /// <summary>
 /// The Broiler.VM module adapter's own behavior beside the shared contract cases: the gate, the
-/// map's bound, re-entry from the host, and a realm without the contract.
+/// map's bound, re-entry from the host, what a graph costs, and a realm without the contract.
 /// </summary>
 /// <remarks>
 /// Engine-specific, like <see cref="BroilerJsModuleAdapterTests"/>, whose in-memory host these share.
@@ -88,6 +90,83 @@ public class VmModuleAdapterTests
         host.RunUntilIdle(second);
         Assert.Equal(JsModuleStatus.Evaluated, dep.Status);
         Assert.Equal(41d, second.GetProperty(dep.GetNamespace(), "x").AsNumber);
+    }
+
+    /// <summary>
+    /// A graph is linked by one artifact, however deep it is, and a dependency's handle is asked for when
+    /// something needs it.
+    /// </summary>
+    /// <remarks>
+    /// Asking for every module's handle as the graph linked compiled and verified the graph under each,
+    /// which cost its size squared: this chain exhausted the realm's lifetime allowance and did not load.
+    /// </remarks>
+    [Fact]
+    public async Task ADeepGraphLinksWithinTheRealmsAllowance()
+    {
+        const int depth = 150;
+        var body = string.Concat(Enumerable.Range(0, 20).Select(n => $"function f{n}(a, b) {{ return a * {n} + b; }}\n"));
+        var host = new Host();
+        for (var n = 0; n < depth; n++)
+        {
+            var import = n + 1 < depth ? $"import {{ v as next }} from './m{n + 1}';\n" : "const next = 0;\n";
+            host[$"mem:/m{n}"] = import + body + "export const v = next + 1;";
+        }
+
+        using var realm = ModuleRealm(out var map, host);
+        var root = await host.Load(realm, map, "./m0");
+        root.Evaluate();
+        host.RunUntilIdle(realm);
+        Assert.Equal(JsModuleStatus.Evaluated, root.Status);
+        Assert.Equal(depth, realm.GetProperty(root.GetNamespace(), "v").AsNumber);
+
+        // Asked for only now, after the graph ran, and still the instance the graph linked.
+        Assert.True(map.TryGetModule(new JsModuleKey($"mem:/m{depth - 1}"), out var leaf));
+        Assert.Equal(JsModuleStatus.Evaluated, leaf.Status);
+        Assert.Equal(1d, realm.GetProperty(leaf.GetNamespace(), "v").AsNumber);
+        Assert.True(leaf.GetNamespace() == leaf.GetNamespace());
+    }
+
+    /// <summary>A host that asks a module for its namespace from <c>Resolve</c> is refused, linked or not.</summary>
+    [Fact]
+    public async Task ANamespaceIsRefusedWhileTheHostIsResolving()
+    {
+        var host = new Host { ["mem:/main"] = "export const ok = 1;", ["mem:/other"] = "export const ok = 2;" };
+        using var realm = ModuleRealm(out var map, host);
+        var main = await host.Load(realm, map, "./main");
+        Assert.True(main.GetNamespace().IsObject);
+
+        host.OnResolve = () => main.GetNamespace();
+        var failure = await Assert.ThrowsAsync<JsModuleException>(() => host.Load(realm, map, "./other"));
+        Assert.IsType<InvalidOperationException>(failure.InnerException);
+    }
+
+    /// <summary>
+    /// A finished load leaves nothing of the map on the token its caller passed, which may be a token that
+    /// outlives the realm.
+    /// </summary>
+    [Fact]
+    public void AFinishedLoadIsNotKeptAliveByItsCallersToken()
+    {
+        using var caller = new CancellationTokenSource();
+        var module = LoadAndDispose(caller.Token);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(module.IsAlive);
+        GC.KeepAlive(caller);
+    }
+
+    // Not inlined, so that nothing in the test's own frame keeps the module reachable.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference LoadAndDispose(CancellationToken cancellationToken)
+    {
+        var host = new Host { ["mem:/main"] = "export const ok = 1;" };
+        using var realm = ModuleRealm(out var map, host);
+        var loading = map.LoadAsync("./main", JsModuleReferrer.Host(null), cancellationToken).AsTask();
+        host.RunUntilIdle(realm);
+        return new WeakReference(loading.GetAwaiter().GetResult());
     }
 
     private static IJsRealm ModuleRealm(out IJsModuleMap map, Host host)

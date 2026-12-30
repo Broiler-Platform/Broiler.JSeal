@@ -5,6 +5,7 @@ using System.Text.Json;
 using Broiler.JSeal;
 using Broiler.JSeal.Vm;
 using Broiler.VM;
+using Broiler.VM.Abstractions;
 using Broiler.VM.Profile.JavaScript;
 
 if (args.Length != 2)
@@ -31,8 +32,7 @@ foreach (var (size, iterations) in new[] { (0, 64), (1, 64), (64, 64), (8000, 16
             // Diagnostic-only reflection: the realm's own runtime, whose budget snapshot is the one
             // public place consumption is readable. Read outside any step (the host-turn mode) the
             // figures include the turn invocation itself, which both implementations pay alike.
-            var runtime = (VmRuntime)realm.GetType()
-                .GetField("_runtime", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(realm)!;
+            var runtime = (VmRuntime)Private(Private(realm, "_session"), "_runtime");
             var allocated = new long[samples];
             var hostCalls = new ulong[samples];
             var fuel = new ulong[samples];
@@ -125,5 +125,8 @@ var report = new
 };
 File.WriteAllText(args[1], JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine);
 Console.WriteLine($"Wrote {args[1]}");
+
+static object Private(object owner, string field) =>
+    owner.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner)!;
 
 static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();

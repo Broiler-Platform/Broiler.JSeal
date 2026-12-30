@@ -41,8 +41,8 @@ namespace Broiler.JSeal.BroilerJs;
 /// <b>A deletion takes the same order as a write and costs this provider nothing.</b> The engine
 /// dispatches <c>delete obj.name</c> to <c>Delete(in KeyString)</c>, a virtual beside the four this
 /// class already overrides, so a handler that implements <see cref="IJsExoticDelete"/> is served by
-/// one more override rather than by a different kind of object. The other provider has no such hook
-/// and reaches a deletion another way, which is why the declaration is a separate interface.
+/// one more override rather than by a different kind of object. An engine without such a hook
+/// has to reach a deletion another way, which is why the declaration is a separate interface.
 /// </para>
 /// </remarks>
 internal sealed class BroilerJsExoticObject : JSObject
@@ -249,15 +249,17 @@ internal sealed class BroilerJsExoticObject : JSObject
             : JSBoolean.False;
     }
 
-    /// <summary>
-    /// Tells the engine that this object's own properties are not all in its property storage.
-    /// </summary>
-    /// <remarks>
-    /// <b>An object spread, a rest pattern and <c>JSON.stringify</c> would read only the storage</b>, and
-    /// the handler's names are not in it: <c>JSON.stringify(localStorage)</c> was <c>{}</c>. With this they
-    /// ask the members below, as <c>Object.keys</c> and <c>Object.assign</c> always do.
-    /// </remarks>
-    protected override bool UseObservableSpreadCopy => true;
+    // NOT YET: an object spread, a rest pattern and JSON.stringify read only an ordinary object's
+    // property storage, and the handler's names are not in it, so JSON.stringify(localStorage) is {}.
+    // JSObject.UseObservableSpreadCopy makes them ask the members below, as Object.keys and
+    // Object.assign always do, but the pinned Broiler.JS (0.1.0-preview.11) declares it private
+    // protected, so an override does not compile. Restore it with the pin of the release that carries
+    // Broiler.JS#1244:
+    //
+    //     protected override bool UseObservableSpreadCopy => true;
+    //
+    // Until then the conformance suite records the gap for this provider (ExoticGaps), and fails when
+    // the copies are right again, so that the entry goes with the override's return.
 
     /// <summary>
     /// The object's keys: its ordinary ones, then the names the handler supplies.

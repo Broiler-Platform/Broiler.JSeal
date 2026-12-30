@@ -107,7 +107,7 @@ internal static class VmMarshal
         var reference = value.AsRef()
             ?? throw new JsEngineException("an object-kinded VM value carried no identity");
 
-        return Boxes.GetValue(reference, _ => value);
+        return Boxes.GetOrAdd(reference, static (_, value) => value, value);
     }
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsHostRef, object>

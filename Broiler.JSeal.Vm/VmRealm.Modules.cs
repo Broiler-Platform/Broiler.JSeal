@@ -1,5 +1,3 @@
-using Broiler.VM;
-using Broiler.VM.Abstractions;
 using Broiler.VM.Profile.JavaScript;
 
 namespace Broiler.JSeal.Vm;
@@ -85,15 +83,13 @@ internal partial class VmRealm
 /// the gating option builds one.
 /// </summary>
 internal sealed class VmModuleRealm(
-    VmRuntime runtime,
-    VmVerifiedArtifact artifact,
-    VmInstance instance,
+    VmSession session,
     VmModuleHostBridge bridge,
     VmSourceProvider sources,
     JsRealmOptions options,
     JsCapabilities capabilities,
     string engineName)
-    : VmRealm(runtime, artifact, instance, bridge, sources, options, capabilities, engineName), IJsModules
+    : VmRealm(session, bridge, sources, options, capabilities, engineName), IJsModules
 {
     /// <inheritdoc />
     public IJsModuleMap OpenModuleMap(IJsModuleHost host, JsModuleOptions options) => OpenModuleMapCore(host, options);

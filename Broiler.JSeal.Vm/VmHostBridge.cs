@@ -25,39 +25,18 @@ internal class VmHostBridge : IJsHostSurface
     /// <summary>The realm the profile handed over, or null before instantiation completed.</summary>
     internal JsHostRealm? Realm { get; private set; }
 
-    /// <summary>
-    /// The realm's <c>Promise</c>, taken before any page script could replace it.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// <b>It is captured here because <c>Promise</c> is an ordinary writable global and a page may
-    /// assign over it.</b> The profile installs it <c>Writable | Configurable</c>, as the language
-    /// requires — so a provider that read <c>globalThis.Promise</c> at the moment the bridge wanted
-    /// a promise would hand a page's own constructor whatever <c>fetch</c> was about to resolve,
-    /// and a page that had replaced it would receive every deferred result the bridge produces.
-    /// Reading it once, before any guest program has run, is what makes <c>NewPromise</c> answer
-    /// with the intrinsic.
-    /// </para>
-    /// <para>
-    /// <b>This is deliberately the opposite of what <c>DomError</c> does with <c>DOMException</c>,
-    /// and the difference is who owns the global.</b> <c>DOMException</c> is the bridge's to install
-    /// and does not exist yet when a realm is created, so resolving it late is the only way to find
-    /// it. <c>Promise</c> is the realm's own and exists before anyone else can touch it, so
-    /// resolving it late is the only way to lose it.
-    /// </para>
-    /// </remarks>
-    internal JsHostValue Promise { get; private set; }
+    /// <summary>The realm's global object, as the handle every later crossing answers for it.</summary>
+    internal JsValue Global { get; private set; }
 
     /// <summary>
-    /// The realm's <c>Proxy</c>, taken at the same moment and for the same reason as
-    /// <see cref="Promise"/>.
+    /// The realm's <c>Proxy</c>, taken before any page script could replace it.
     /// </summary>
     /// <remarks>
-    /// The profile's host-object surface has no delete hook, so a handler that completes deletions
-    /// is expressed as a proxy over the host exotic; see <c>VmRealm.Deleting</c>. <c>Proxy</c> is an
-    /// ordinary writable global like <c>Promise</c>, so reading it when a storage area is minted -
-    /// which is after the bridge has installed a document, and can be after page script has run -
-    /// would let a page hand itself every exotic object the bridge builds from then on.
+    /// The profile's host-object surface has no indexed write hook, so a handler that completes indexed
+    /// writes is expressed as a proxy over the host exotic; see <c>VmRealm.Trapped</c>. <c>Proxy</c> is
+    /// an ordinary writable global, as the language requires, so reading it when an option list is
+    /// minted - which is after the bridge has installed a document, and can be after page script has
+    /// run - would let a page hand itself every such object the bridge builds from then on.
     /// </remarks>
     internal JsHostValue Proxy { get; private set; }
 
@@ -87,19 +66,6 @@ internal class VmHostBridge : IJsHostSurface
     internal JsHostValue Eval { get; private set; }
 
     /// <summary>
-    /// The realm's <c>Reflect.deleteProperty</c>, taken at the same moment and for the same reason.
-    /// </summary>
-    /// <remarks>
-    /// <b>It is the forwarder a <c>deleteProperty</c> trap needs and the host surface cannot be.</b>
-    /// A trap is handed the key the guest used, which may be a Symbol, and
-    /// <c>JsHostRealm.DeleteProperty</c> deletes by string name only - so a symbol-keyed deletion
-    /// routed through the host surface would be dropped in silence, and the proxy's own invariant
-    /// check would not catch it because the property is configurable. The intrinsic takes both
-    /// kinds of key.
-    /// </remarks>
-    internal JsHostValue ReflectDelete { get; private set; }
-
-    /// <summary>
     /// The realm's <c>Reflect.set</c>, taken at the same moment and for the same reason.
     /// </summary>
     /// <remarks>
@@ -111,55 +77,15 @@ internal class VmHostBridge : IJsHostSurface
     internal JsHostValue ReflectSet { get; private set; }
 
     /// <summary>
-    /// The realm's binary intrinsics, taken at the same moment and for the same reason as
-    /// <see cref="Promise"/>: <c>ArrayBuffer</c>, <c>Uint8Array</c>, the <c>byteLength</c> getter off
-    /// <c>ArrayBuffer.prototype</c>, and the two functions the bulk transfer uses.
+    /// Whether the realm made an <c>ArrayBuffer</c> and read it back when it was handed over.
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// <b>The profile's host surface has no binary member at all, so a buffer is reached through the
-    /// realm's own intrinsics</b> - the route <c>NewPromise</c> took, applied to a second family.
-    /// Every one of these is an ordinary writable global or a writable prototype member, so all of
-    /// them are read once here rather than when a buffer is wanted.
-    /// </para>
-    /// <para>
-    /// <b>The <c>byteLength</c> getter is the brand check and there is no other.</b> Its body is
-    /// <c>BinaryThisBuffer</c>, which is <c>value.AsObjectOrNull() is JsArrayBuffer</c> and throws a
-    /// TypeError for anything else - so invoking it with a candidate as <c>this</c> answers "is this
-    /// an ArrayBuffer" and the length in one crossing, and answers it by CLR type rather than by
-    /// anything a page can write. No JS-visible property can do that: a <c>DataView</c> and every
-    /// typed array answer <c>byteLength</c>, a prototype is settable, a <c>Symbol.toStringTag</c> is
-    /// writable.
-    /// </para>
-    /// <para>
-    /// <b>They may all be absent, and that is not an error here.</b> The profile builds its binary
-    /// intrinsics only for a composition that admits its binary surface. When they are missing
-    /// <see cref="HasBinary"/> is false and the provider narrows
-    /// <see cref="JsCapabilities.BinaryData"/> out of the realm it hands back, which is what a
-    /// capability is for.
-    /// </para>
+    /// The profile builds its binary intrinsics only for a composition that admits its binary surface,
+    /// which this provider's does. It is performed rather than assumed for the reason
+    /// <see cref="HasClone"/> is, and the provider narrows <see cref="JsCapabilities.BinaryData"/> out of
+    /// a realm that refused.
     /// </remarks>
-    internal JsHostValue ArrayBuffer { get; private set; }
-
-    /// <inheritdoc cref="ArrayBuffer"/>
-    internal JsHostValue Uint8Array { get; private set; }
-
-    /// <inheritdoc cref="ArrayBuffer"/>
-    internal JsHostValue ArrayBufferByteLength { get; private set; }
-
-    /// <inheritdoc cref="ArrayBuffer"/>
-    internal JsHostValue TypedArraySet { get; private set; }
-
-    /// <inheritdoc cref="ArrayBuffer"/>
-    internal JsHostValue TypedArrayJoin { get; private set; }
-
-    /// <summary>Whether every binary intrinsic the provider needs was on the realm.</summary>
-    internal bool HasBinary =>
-        ArrayBuffer.Kind is JsHostValueKind.Function &&
-        Uint8Array.Kind is JsHostValueKind.Function &&
-        ArrayBufferByteLength.Kind is JsHostValueKind.Function &&
-        TypedArraySet.Kind is JsHostValueKind.Function &&
-        TypedArrayJoin.Kind is JsHostValueKind.Function;
+    internal bool HasBinary { get; private set; }
 
     /// <summary>
     /// Whether the realm completed one structured clone - <c>undefined</c> through
@@ -183,58 +109,27 @@ internal class VmHostBridge : IJsHostSurface
     public virtual void OnRealmCreated(JsHostRealm realm)
     {
         Realm = realm;
-        Promise = realm.GetProperty(realm.Global, "Promise");
+        Global = VmMarshal.Wrap(realm.Global);
         Proxy = realm.GetProperty(realm.Global, "Proxy");
         Eval = realm.GetProperty(realm.Global, "eval");
-        var reflect = realm.GetProperty(realm.Global, "Reflect");
-        ReflectDelete = realm.GetProperty(reflect, "deleteProperty");
-        ReflectSet = realm.GetProperty(reflect, "set");
-        CaptureBinary(realm);
-        HasClone = ProbeClone(realm);
+        ReflectSet = realm.GetProperty(realm.GetProperty(realm.Global, "Reflect"), "set");
+        HasBinary = Performs(realm, static realm =>
+            realm.TryReadArrayBuffer(realm.NewArrayBuffer(default), out _) is JsHostBufferStatus.Copied);
+        HasClone = Performs(realm, static realm =>
+            realm.AdoptClone(realm.DetachClone(JsHostValue.Undefined)).Kind is JsHostValueKind.Undefined);
     }
 
-    /// <summary>One same-realm clone of <c>undefined</c>; see <see cref="HasClone"/>.</summary>
-    private static bool ProbeClone(JsHostRealm realm)
+    /// <summary>Whether the realm performs an operation, for a capability declared on having seen it.</summary>
+    private static bool Performs(JsHostRealm realm, Func<JsHostRealm, bool> operation)
     {
         try
         {
-            return realm.AdoptClone(realm.DetachClone(JsHostValue.Undefined)).Kind is JsHostValueKind.Undefined;
+            return operation(realm);
         }
         catch (JsHostSurfaceException)
         {
             return false;
         }
-    }
-
-    /// <summary>
-    /// Reads the binary intrinsics off the realm, or leaves them missing when the composition
-    /// declined the profile's binary surface. See <see cref="ArrayBuffer"/>.
-    /// </summary>
-    private void CaptureBinary(JsHostRealm realm)
-    {
-        ArrayBuffer = realm.GetProperty(realm.Global, "ArrayBuffer");
-        Uint8Array = realm.GetProperty(realm.Global, "Uint8Array");
-
-        if (ArrayBuffer.Kind is not JsHostValueKind.Function ||
-            Uint8Array.Kind is not JsHostValueKind.Function)
-        {
-            return;
-        }
-
-        var viewPrototype = realm.GetProperty(Uint8Array, "prototype");
-        TypedArraySet = realm.GetProperty(viewPrototype, "set");
-        TypedArrayJoin = realm.GetProperty(viewPrototype, "join");
-
-        // The getter itself, not the property: reading `ArrayBuffer.prototype.byteLength` would
-        // INVOKE it with the prototype as `this`, which is exactly the case its brand check throws
-        // for. A descriptor read is the only way to hold the function.
-        var descriptor = realm.Invoke(
-            realm.GetProperty(realm.GetProperty(realm.Global, "Object"), "getOwnPropertyDescriptor"),
-            JsHostValue.Undefined,
-            [realm.GetProperty(ArrayBuffer, "prototype"), JsHostValue.String("byteLength")]);
-
-        if (descriptor.Kind is JsHostValueKind.Object)
-            ArrayBufferByteLength = realm.GetProperty(descriptor, "get");
     }
 
     /// <inheritdoc />

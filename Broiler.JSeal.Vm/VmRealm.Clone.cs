@@ -45,10 +45,9 @@ internal partial class VmRealm
         if ((Capabilities & JsCapabilities.StructuredClone) == 0)
             throw Lacking(JsCapabilities.StructuredClone);
 
-        var target = CloneOperand(VmMarshal.Unwrap(value));
-        var listed = CloneOperands(VmMarshal.UnwrapAll(transfer));
-
-        return InStep(realm => VmMarshal.Wrap(realm.AdoptClone(realm.DetachClone(target, listed))));
+        return InStep(
+            (value: VmMarshal.Unwrap(value), transfer: VmMarshal.UnwrapAll(transfer)),
+            static (realm, s) => VmMarshal.Wrap(realm.AdoptClone(realm.DetachClone(s.value, s.transfer))));
     }
 
     /// <inheritdoc />
@@ -59,32 +58,9 @@ internal partial class VmRealm
         if ((Capabilities & JsCapabilities.WorkerRealms) == 0)
             throw Lacking(JsCapabilities.WorkerRealms);
 
-        var target = CloneOperand(VmMarshal.Unwrap(value));
-        var listed = CloneOperands(VmMarshal.UnwrapAll(transfer));
-
-        return JsProviderClone.Detached(EngineName, InStep(realm => realm.DetachClone(target, listed)));
-    }
-
-    /// <summary>
-    /// <see cref="JsValue.Missing"/> as <c>undefined</c>, which is what every other member hands the
-    /// engine for it (the other provider's unwrap does the same).
-    /// </summary>
-    /// <remarks>
-    /// <c>DetachClone</c> refuses the profile's own <c>Missing</c> marker, as the value or as a
-    /// transfer entry, with an <see cref="ArgumentException"/>, which is a host-argument failure no
-    /// <see cref="IJsClone"/> caller is written against. As <c>undefined</c> the value clones, and the
-    /// entry meets the profile's <c>DataCloneError</c> for a non-buffer, which reaches the host as
-    /// <see cref="JsEngineException"/>.
-    /// </remarks>
-    private static JsHostValue CloneOperand(JsHostValue value) =>
-        value.Kind == JsHostValueKind.Missing ? JsHostValue.Undefined : value;
-
-    private static JsHostValue[] CloneOperands(JsHostValue[] values)
-    {
-        for (var at = 0; at < values.Length; at++)
-            values[at] = CloneOperand(values[at]);
-
-        return values;
+        return JsProviderClone.Detached(EngineName, InStep(
+            (value: VmMarshal.Unwrap(value), transfer: VmMarshal.UnwrapAll(transfer)),
+            static (realm, s) => realm.DetachClone(s.value, s.transfer)));
     }
 
     /// <inheritdoc />

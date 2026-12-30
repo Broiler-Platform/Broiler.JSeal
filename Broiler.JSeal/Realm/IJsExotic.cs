@@ -137,8 +137,8 @@ public interface IJsExoticIndexedSet
 /// <para>
 /// <b>It is a second contract rather than a sixth member of <see cref="IJsExotic"/>, and the reason
 /// is what a provider has to DO about it.</b> One engine dispatches a deletion through a virtual its
-/// exotic object already overrides the neighbours of, and pays nothing. Another has no delete hook
-/// on its host-object surface at all and has to express a deleting object differently, behind the
+/// exotic object already overrides the neighbours of, and pays nothing. An engine with no delete
+/// hook on its host-object surface has to express a deleting object differently, behind the
 /// realm's own <c>Proxy</c>, where every operation costs a lookup on a trap object before it
 /// forwards. A provider can pay that for the objects that need it and not for the rest only if it
 /// can tell which those are at the moment it mints one. Implementing this interface IS that

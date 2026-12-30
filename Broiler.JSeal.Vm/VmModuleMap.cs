@@ -23,12 +23,15 @@ namespace Broiler.JSeal.Vm;
 /// are the VM's; nothing here links or evaluates a module.
 /// </para>
 /// <para>
-/// <b>A handle per linked module.</b> The profile answers a <c>JsHostModule</c> only for the root of
-/// an artifact, so every other module of a newly linked graph is asked for once more with an
-/// artifact rooted at it; the realm adopts the instance it already holds under that key, so the
-/// handle, the namespace and the instance are the ones the graph linked. That costs one compilation
-/// per module, each of the graph under it, and is recorded, not optimised. A guest <c>import()</c>
-/// compiles the graph under its root once, however often that root is imported.
+/// <b>A handle only for a module something asks for.</b> The profile answers a <c>JsHostModule</c>
+/// only for the root of an artifact, so linking a graph gives its root one and nothing else. A
+/// dependency gets its own when the host first evaluates it or reads its namespace
+/// (<see cref="HandleOf"/>), with an artifact rooted at it; the realm adopts the instance it already
+/// holds under that key, so the handle, the namespace and the instance are the ones the graph linked,
+/// whatever its evaluation has done since. Each handle costs a compilation of the graph under its
+/// module, so asking for all of them made a graph cost its size squared. A module's status and error
+/// are read by key and need none. A guest <c>import()</c> compiles the graph under its root once,
+/// however often that root is imported.
 /// </para>
 /// <para>
 /// <b>Compilation is the host's work, outside the realm's fuel.</b> Checking a text as it arrives and
@@ -92,12 +95,11 @@ internal sealed class VmModuleMap : IJsModuleMap
             return ValueTask.FromException<IJsModule>(ResolveFailure(specifier, referrer, resolution, threw));
 
         var graph = new GraphLoad(resolution.Key.Value, specifier, referrer, request: null);
-
-        if (cancellationToken.CanBeCanceled)
-            cancellationToken.Register(() => graph.Completion.TrySetCanceled(cancellationToken));
-
         Start(graph);
-        return new ValueTask<IJsModule>(graph.Completion.Task);
+
+        // The token ends this wait and not the load, and holds nothing of the map once either is over.
+        var completion = graph.Completion.Task;
+        return new ValueTask<IJsModule>(cancellationToken.CanBeCanceled ? completion.WaitAsync(cancellationToken) : completion);
     }
 
     /// <inheritdoc />
@@ -268,7 +270,7 @@ internal sealed class VmModuleMap : IJsModuleMap
     {
         if (graph.Completion.Task.IsCompleted && graph.Request is null)
         {
-            // A waiter that cancelled leaves nothing to do.
+            // The map was disposed by what an earlier graph of this pass ran.
             _graphs.Remove(graph);
             return false;
         }
@@ -542,8 +544,8 @@ internal sealed class VmModuleMap : IJsModuleMap
     // ── linking ────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Links a graph whose sources are all present: one artifact rooted at the requested module, then
-    /// a handle for every module of it the map does not hold yet.
+    /// Links a graph whose sources are all present: one artifact rooted at the requested module, whose
+    /// link covers every module of it.
     /// </summary>
     private void Link(GraphLoad graph, List<string> order)
     {
@@ -562,9 +564,10 @@ internal sealed class VmModuleMap : IJsModuleMap
         {
             var root = _realm.InStep(realm =>
             {
-                var linked = Handle(realm, graph.RootKey, referrer: string.Empty, specifier: graph.RootKey);
-                Adopt(realm, order);
-                return linked;
+                if (!_modules.ContainsKey(graph.RootKey))
+                    Adopt(order, graph.RootKey, LoadRoot(realm, graph.RootKey, Compile(graph.RootKey)));
+
+                return _modules[graph.RootKey];
             });
 
             graph.Completion.TrySetResult(root);
@@ -599,14 +602,17 @@ internal sealed class VmModuleMap : IJsModuleMap
             using (_realm.Sources.EnterModule(request.Referrer, request.Specifier, artifact))
                 realm.CompleteModuleRequest(request);
 
-            try
+            if (!_modules.ContainsKey(graph.RootKey))
             {
-                Adopt(realm, order);
-            }
-            catch (JsEngineException)
-            {
-                // The graph did not link; the import already rejected with the realm's SyntaxError.
-                return;
+                try
+                {
+                    Adopt(order, graph.RootKey, LoadRoot(realm, graph.RootKey, artifact));
+                }
+                catch (JsEngineException)
+                {
+                    // The graph did not link; the import already rejected with the realm's SyntaxError.
+                    return;
+                }
             }
 
             // The import's own walk has run as far as it can; asking its root for its evaluation
@@ -616,28 +622,29 @@ internal sealed class VmModuleMap : IJsModuleMap
         });
     }
 
-    /// <summary>A handle for every module of a linked graph the map does not hold yet.</summary>
-    private void Adopt(JsHostRealm realm, List<string> order)
+    /// <summary>Records every module of a graph the realm just linked, and the handle of its root.</summary>
+    private void Adopt(List<string> order, string rootKey, JsHostModule root)
     {
         foreach (var key in order)
-        {
-            if (!_modules.ContainsKey(key))
-                Handle(realm, key, referrer: string.Empty, specifier: key);
-        }
+            _modules.TryAdd(key, new VmModule(this, key, _sources[key].Label));
+
+        _modules[rootKey].Handle = root;
     }
 
-    /// <summary>Links (or adopts) the graph rooted at <paramref name="key"/> and records its handle.</summary>
-    private VmModule Handle(JsHostRealm realm, string key, string referrer, string specifier)
+    /// <summary>The profile's handle for a linked module, asked for when something first needs it.</summary>
+    private JsHostModule HandleOf(JsHostRealm realm, VmModule module) =>
+        module.Handle ??= LoadRoot(realm, module.Key.Value, Compile(module.Key.Value));
+
+    /// <summary>
+    /// Links the graph <paramref name="artifact"/> holds, or adopts the instances the realm already has
+    /// of it, and answers the handle of its root <paramref name="key"/>.
+    /// </summary>
+    private JsHostModule LoadRoot(JsHostRealm realm, string key, byte[] artifact)
     {
-        if (_modules.TryGetValue(key, out var known))
-            return known;
-
-        JsHostModule linked;
-
         try
         {
-            using (_realm.Sources.EnterModule(referrer, specifier, Compile(key)))
-                linked = realm.LoadModule(specifier, referrer);
+            using (_realm.Sources.EnterModule(referrer: string.Empty, specifier: key, artifact))
+                return realm.LoadModule(key);
         }
         catch (JsHostThrowException thrown)
         {
@@ -646,10 +653,6 @@ internal sealed class VmModuleMap : IJsModuleMap
                 SourceLabel = _sources[key].Label,
             };
         }
-
-        var module = new VmModule(this, key, _sources[key].Label, linked);
-        _modules[key] = module;
-        return module;
     }
 
     /// <summary>The artifact of the graph rooted at <paramref name="rootKey"/>: every reachable module, root first.</summary>
@@ -701,6 +704,17 @@ internal sealed class VmModuleMap : IJsModuleMap
     internal JsValue Evaluate(VmModule module) =>
         _realm.InStep(realm => VmMarshal.Wrap(StartEvaluation(realm, module)));
 
+    /// <summary>A module's namespace object, the identical one on every call.</summary>
+    internal JsValue NamespaceOf(VmModule module)
+    {
+        // A known handle answers without entering the realm, and is refused where entering it would be.
+        _realm.ThrowIfInModuleHost();
+
+        return VmMarshal.Wrap(module.Handle is { } known
+            ? known.Namespace
+            : _realm.InStep(realm => HandleOf(realm, module).Namespace));
+    }
+
     /// <summary>The module's own evaluation promise, asked for once, with one reaction on it.</summary>
     /// <remarks>
     /// The profile answers the same promise however often it is asked, so the map keeps it for
@@ -730,7 +744,7 @@ internal sealed class VmModuleMap : IJsModuleMap
 
         try
         {
-            var promise = root.Promise = realm.EvaluateModule(root.Handle);
+            var promise = root.Promise = realm.EvaluateModule(HandleOf(realm, root));
             Observe(realm, then, promise, () => Release(covered));
             return promise;
         }
@@ -989,7 +1003,7 @@ internal sealed class VmModuleMap : IJsModuleMap
 }
 
 /// <summary>One linked module record of a <see cref="VmModuleMap"/>.</summary>
-internal sealed class VmModule(VmModuleMap map, string key, string label, JsHostModule handle) : IJsModule
+internal sealed class VmModule(VmModuleMap map, string key, string label) : IJsModule
 {
     /// <inheritdoc />
     public JsModuleKey Key { get; } = new(key);
@@ -997,7 +1011,8 @@ internal sealed class VmModule(VmModuleMap map, string key, string label, JsHost
     /// <inheritdoc />
     public string SourceLabel { get; } = label;
 
-    internal JsHostModule Handle { get; } = handle;
+    /// <summary>The profile's handle, once something needed it; see <see cref="VmModuleMap"/>'s remarks.</summary>
+    internal JsHostModule? Handle { get; set; }
 
     /// <summary>The module's own evaluation promise once the map asked for it, else Missing.</summary>
     internal JsHostValue Promise { get; set; } = JsHostValue.Missing;
@@ -1037,7 +1052,7 @@ internal sealed class VmModule(VmModuleMap map, string key, string label, JsHost
     public JsValue GetNamespace()
     {
         ThrowIfClosed();
-        return VmMarshal.Wrap(Handle.Namespace);
+        return map.NamespaceOf(this);
     }
 
     private void ThrowIfClosed() => ObjectDisposedException.ThrowIf(map.IsClosed, typeof(IJsModule));

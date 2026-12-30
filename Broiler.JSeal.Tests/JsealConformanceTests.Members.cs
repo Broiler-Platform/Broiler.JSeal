@@ -542,8 +542,9 @@ public partial class JsealConformanceTests
     /// about to resolve — with the page's own code deciding what happens to each.
     /// </para>
     /// <para>
-    /// The fix is to capture the intrinsic before any page script runs, and this is the assertion
-    /// that the capture happened. It is a theory because it is a claim about every provider.
+    /// A provider either captures the intrinsic before any page script runs or makes its promises
+    /// without the global, and this is the assertion that it does one of the two. It is a theory
+    /// because it is a claim about every provider.
     /// </para>
     /// </remarks>
     [Theory]

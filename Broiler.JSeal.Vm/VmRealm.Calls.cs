@@ -20,11 +20,9 @@ internal partial class VmRealm
         if (!function.IsFunction)
             throw Error(JsErrorKind.TypeError, "the value passed to Invoke is not a function");
 
-        var callee = VmMarshal.Unwrap(function);
-        var receiver = VmMarshal.Unwrap(thisValue);
-        var converted = VmMarshal.UnwrapAll(arguments);
-
-        return InStep(realm => VmMarshal.Wrap(realm.Invoke(callee, receiver, converted)));
+        return InStep(
+            (function: VmMarshal.Unwrap(function), receiver: VmMarshal.Unwrap(thisValue), arguments: VmMarshal.UnwrapAll(arguments)),
+            static (realm, s) => VmMarshal.Wrap(realm.Invoke(s.function, s.receiver, s.arguments)));
     }
 
     /// <inheritdoc />
@@ -33,10 +31,9 @@ internal partial class VmRealm
         if (!constructor.IsFunction)
             throw Error(JsErrorKind.TypeError, "the value passed to Construct is not a constructor");
 
-        var callee = VmMarshal.Unwrap(constructor);
-        var converted = VmMarshal.UnwrapAll(arguments);
-
-        return InStep(realm => VmMarshal.Wrap(realm.Construct(callee, converted)));
+        return InStep(
+            (constructor: VmMarshal.Unwrap(constructor), arguments: VmMarshal.UnwrapAll(arguments)),
+            static (realm, s) => VmMarshal.Wrap(realm.Construct(s.constructor, s.arguments)));
     }
 
     /// <inheritdoc />
