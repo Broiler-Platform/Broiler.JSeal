@@ -142,11 +142,15 @@ public sealed class BroilerJsEngineProvider : IJsEngineProvider, IJsRealmAdoptio
         return false;
     }
 
+    // One instance, however often and from whichever thread it is registered: a new one per call would
+    // replace the entry, and a caller that had just read the provider would no longer find it there.
+    private static readonly BroilerJsEngineProvider Registered = new();
+
     /// <summary>
-    /// Puts this provider in the process-wide registry. Idempotent — re-registering replaces the
-    /// entry under the same name, which is what <see cref="JsEngineRegistry.Register"/> promises.
+    /// Puts this provider in the process-wide registry. Idempotent: registering again leaves the same
+    /// instance registered.
     /// </summary>
-    public static void Register() => JsEngineRegistry.Register(new BroilerJsEngineProvider());
+    public static void Register() => JsEngineRegistry.Register(Registered);
 
     [ModuleInitializer]
     internal static void AutoRegister() => Register();

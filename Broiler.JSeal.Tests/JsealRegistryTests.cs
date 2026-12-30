@@ -2,7 +2,7 @@ using Broiler.JSeal.BroilerJs;
 
 namespace Broiler.JSeal.Tests;
 
-/// <summary>Read-only checks of the process registry, and isolated tests of its shared implementation.</summary>
+/// <summary>Checks of the process registry that leave it as it was, and isolated tests of its shared implementation.</summary>
 public class JsealRegistryTests
 {
     static JsealRegistryTests() => BroilerJsEngineProvider.Register();
@@ -42,6 +42,35 @@ public class JsealRegistryTests
         var chosen = JsEngineRegistry.Default;
         Assert.Same(chosen, JsEngineRegistry.Find(chosen.Name));
         Assert.Contains(chosen, JsEngineRegistry.All);
+    }
+
+    /// <summary>
+    /// Registering a bundled provider again leaves the same instance registered, so a provider that was
+    /// just read from the registry is still in it.
+    /// </summary>
+    /// <remarks>
+    /// The assembly's module initializer, a host's explicit call and the static constructors of two test
+    /// classes all register, and nothing orders them. When each call registered a new instance,
+    /// <see cref="TheDefaultProviderIsOneOfTheRegisteredOnes"/> failed whenever another class registered
+    /// between two of its reads.
+    /// </remarks>
+    [Fact]
+    public void RegisteringABundledProviderAgainKeepsTheSameInstance()
+    {
+        AssertKept("broiler-js", BroilerJsEngineProvider.Register);
+#if BROILER_VM_JS
+        AssertKept("broiler-vm", Broiler.JSeal.Vm.VmEngineProvider.Register);
+#endif
+
+        static void AssertKept(string name, Action register)
+        {
+            register();
+            var registered = JsEngineRegistry.Find(name);
+            register();
+
+            Assert.NotNull(registered);
+            Assert.Same(registered, JsEngineRegistry.Find(name));
+        }
     }
 
     [Fact]

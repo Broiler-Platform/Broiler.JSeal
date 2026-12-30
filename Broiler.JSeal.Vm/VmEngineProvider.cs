@@ -111,8 +111,12 @@ public sealed class VmEngineProvider : IJsEngineProvider
             : new VmRealm(session, bridge, sources, options, capabilities, Name);
     }
 
-    /// <summary>Registers this provider. Idempotent.</summary>
-    public static void Register() => JsEngineRegistry.Register(new VmEngineProvider());
+    // One instance, however often and from whichever thread it is registered: a new one per call would
+    // replace the entry, and a caller that had just read the provider would no longer find it there.
+    private static readonly VmEngineProvider Registered = new();
+
+    /// <summary>Registers this provider. Idempotent: registering again leaves the same instance registered.</summary>
+    public static void Register() => JsEngineRegistry.Register(Registered);
 
     /// <summary>
     /// Registers on assembly load, for a host that reaches this assembly without naming this type.
