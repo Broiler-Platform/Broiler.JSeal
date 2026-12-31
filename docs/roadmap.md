@@ -33,6 +33,19 @@ promises and deletions, which meets wave D's exit gate. The captured `Promise` a
 the chunked transfer and the deletion `Proxy` are gone; a `Proxy` remains only for indexed setters
 (I19).
 
+**Update 2026-12-31: the VM provider declares every capability**, against the pinned Broiler.VM
+`0.1.0-preview.6`. Modules and DynamicImport (I13's VM half) and WorkerRealms (I18) are published and their
+test gates gone. A VM realm has Intl and Temporal and none of the profile's shell globals, a host script is
+compiled once per process, and `IJsRealm.RunTurn` lets a host make one entry of many operations. Open in
+JSeal: Broiler.JS's module gaps with the `ModuleSupport` decision, and I19. Found on the way, and for
+Broiler.VM to solve before a browser relies on it:
+
+- **A realm's local time is UTC and its default locale `en-US`**, whatever the user's are; a composition
+  cannot state either (VM JSD-0053 section 7).
+- **`LiveBytes` is not given back while a realm lives.** It counts every buffer, clone carrier, collection
+  entry and promise reaction ever made, dropped ones included, and the profile admits at most 2 GiB. A page
+  that reads a 1920x1080 canvas back once per frame ends its realm after 258 frames.
+
 **Where the prepared adoption is.** Several statuses below name a patch file, such as
 `jseal-vm-next3-over-normal.patch`. Those are not in this repository and are not meant to be: they
 hold the code that only compiles against Broiler.VM host APIs no package carries yet, kept outside
