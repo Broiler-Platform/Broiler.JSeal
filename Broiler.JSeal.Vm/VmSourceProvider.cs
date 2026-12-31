@@ -34,13 +34,17 @@ namespace Broiler.JSeal.Vm;
 internal sealed class VmSourceProvider : IVmArtifactProvider
 {
     private readonly bool _allowGuestEval;
-    private bool _awaitingRequested;
+    private readonly VmScriptCache _scripts;
+    private VmRealm.SourceKind? _awaited;
     private SliceSourceDiagnostic? _requestedFailure;
     private ModulePermit? _pendingModule;
 
-    internal VmSourceProvider(bool allowGuestEval)
+    /// <param name="allowGuestEval">Whether a guest's own requests are answered.</param>
+    /// <param name="scripts">What host script compiles to, shared with the other realms.</param>
+    internal VmSourceProvider(bool allowGuestEval, VmScriptCache scripts)
     {
         _allowGuestEval = allowGuestEval;
+        _scripts = scripts;
     }
 
     /// <inheritdoc />
@@ -49,8 +53,11 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
     /// <inheritdoc />
     public int Version => JavaScriptProfile.SourceProviderCapability.Version;
 
-    /// <summary>Records the diagnostic of the compilation the host API is about to request.</summary>
-    internal RequestScope EnterRequest() => new(this);
+    /// <summary>
+    /// Records the diagnostic of the compilation the host API is about to request, for source of
+    /// <paramref name="kind"/>.
+    /// </summary>
+    internal RequestScope EnterRequest(VmRealm.SourceKind kind) => new(this, kind);
 
     /// <summary>
     /// The first diagnostic of the compilation the innermost open scope requested, when it failed.
@@ -64,8 +71,8 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
             return VmArtifactProviderAnswer.NotFound(VmReason.ProviderArtifactNotFound);
 
         // Consume before decoding or compiling, including requests whose compilation fails.
-        var requested = _awaitingRequested;
-        _awaitingRequested = false;
+        var requested = _awaited;
+        _awaited = null;
         var module = _pendingModule;
         _pendingModule = null;
 
@@ -85,6 +92,13 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
         if (!embedder && !_allowGuestEval)
             return VmArtifactProviderAnswer.Refused(VmReason.ProviderRefused);
 
+        // Host script alone is kept between realms; the request says that the embedder asked, and only
+        // the scope says which of its two kinds of script it asked for.
+        VmScriptCache.Key? shared = embedder && requested == VmRealm.SourceKind.Host ? VmScriptCache.KeyOf(payload) : null;
+
+        if (shared is { } known && _scripts.Find(known) is { } kept)
+            return Provided(kept);
+
         if (!JsCompiler.TryReadProgramRequest(payload, out var script))
             return VmArtifactProviderAnswer.Refused(VmReason.MalformedEncoding);
 
@@ -96,11 +110,14 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
 
         if (!compiled.Succeeded || compiled.Artifact is null)
         {
-            if (requested && compiled.Diagnostics.Count > 0)
+            if (requested is not null && compiled.Diagnostics.Count > 0)
                 _requestedFailure = compiled.Diagnostics[0];
 
             return VmArtifactProviderAnswer.Refused(VmReason.SemanticValidationFailed);
         }
+
+        if (shared is { } key)
+            _scripts.Keep(key, compiled.Artifact);
 
         return Provided(compiled.Artifact);
     }
@@ -195,22 +212,22 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
     internal readonly struct RequestScope : IDisposable
     {
         private readonly VmSourceProvider _provider;
-        private readonly bool _previousAwaiting;
+        private readonly VmRealm.SourceKind? _previouslyAwaited;
         private readonly SliceSourceDiagnostic? _previousFailure;
 
-        internal RequestScope(VmSourceProvider provider)
+        internal RequestScope(VmSourceProvider provider, VmRealm.SourceKind kind)
         {
             _provider = provider;
-            _previousAwaiting = provider._awaitingRequested;
+            _previouslyAwaited = provider._awaited;
             _previousFailure = provider._requestedFailure;
-            provider._awaitingRequested = true;
+            provider._awaited = kind;
             provider._requestedFailure = null;
         }
 
         /// <inheritdoc />
         public void Dispose()
         {
-            _provider._awaitingRequested = _previousAwaiting;
+            _provider._awaited = _previouslyAwaited;
             _provider._requestedFailure = _previousFailure;
         }
     }

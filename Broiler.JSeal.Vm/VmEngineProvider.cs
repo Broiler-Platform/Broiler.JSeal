@@ -74,13 +74,16 @@ public sealed class VmEngineProvider : IJsEngineProvider
     /// </remarks>
     internal bool EnableModuleContract { get; init; }
 
+    /// <summary>The programs of host scripts this provider's realms keep and share.</summary>
+    internal VmScriptCache Scripts { get; init; } = VmScriptCache.Shared;
+
     /// <inheritdoc />
     public IJsRealm CreateRealm(JsRealmOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
 
         var bridge = EnableModuleContract ? new VmModuleHostBridge() : new VmHostBridge();
-        var sources = new VmSourceProvider(options.AllowGuestEval);
+        var sources = new VmSourceProvider(options.AllowGuestEval, Scripts);
         var session = VmSession.Open(bridge, sources, EnableModuleContract);
 
         var capabilities = options.AllowGuestEval

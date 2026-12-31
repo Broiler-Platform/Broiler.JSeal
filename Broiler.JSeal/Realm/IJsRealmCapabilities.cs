@@ -340,6 +340,11 @@ public interface IJsJobs
 public interface IJsSource
 {
     /// <summary>Evaluate trusted host-authored source; ForceStrictMode applies here.</summary>
+    /// <remarks>
+    /// A provider may keep what it compiles here for the process's later realms, which it never does with a
+    /// page's scripts: a page can measure whether a script was compiled before. So the text is the host's
+    /// alone, and a page's data goes in as values.
+    /// </remarks>
     /// <param name="source">JavaScript supplied by the host.</param>
     /// <param name="label">Diagnostic source identity; see the interface remarks.</param>
     JsValue EvaluateHostScript(string source, string label);

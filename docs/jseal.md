@@ -245,6 +245,18 @@ another realm's API invokes them. A host that hands a permissive realm's `eval`,
 ShadowRealm into a restricted realm has granted it compilation on Broiler.JS, which does not check
 which realm minted a handle. Broiler.VM refuses such foreign handles at the crossing.
 
+### Compiled host script
+
+The VM provider compiles a host script once per process. The program is kept under a hash of the whole
+request - the text, its label and whether it is forced strict - and later realms run it without
+compiling. At most 16 MiB of programs are kept; the least recently used make room. Classic scripts,
+dynamic source and everything a guest compiles are never kept and never looked up: how long a script
+takes to load is measurable, and a store shared by every document would tell a page what had been loaded
+before it. For the same reason a host must not put a page's data into the text of a host script; it
+passes the data as values. The
+[cache tests](../Broiler.JSeal.Tests/VmScriptCacheTests.cs) pin this. HtmlBridge's eight script files
+(137 KB) took 165 to 218 ms to evaluate in each new realm and take 23 to 46 ms from the second realm on.
+
 ### Source identity
 
 Each evaluation selects one diagnostic identity with `JsRealmOptions.SourceLabelFor`: a non-blank

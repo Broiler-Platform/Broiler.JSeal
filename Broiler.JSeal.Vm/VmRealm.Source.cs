@@ -93,7 +93,7 @@ internal partial class VmRealm
                     $"this realm has no 'eval', so '{sourceLabel}' cannot be evaluated in it");
             }
 
-            using var scope = _sources.EnterRequest();
+            using var scope = _sources.EnterRequest(kind);
 
             try
             {
@@ -123,7 +123,7 @@ internal partial class VmRealm
     }
 
     /// <summary>Which evaluation a host API asked for.</summary>
-    private enum SourceKind
+    internal enum SourceKind
     {
         /// <summary>Host script: a Script, strict when <c>ForceStrictMode</c> is set.</summary>
         Host,
