@@ -238,54 +238,155 @@ public partial class JsealConformanceTests
         Assert.True(sender.GetProperty(sender.Global, "adopted").IsUndefined);
     }
 
-#if BROILER_VM_JS
-    /// <summary>
-    /// The Broiler.VM provider with WorkerRealms declared, through its internal test gate: the two
-    /// halves of worker transport run, and the one clause they do not meet is pinned below.
-    /// </summary>
-    private static IJsEngineProvider VmWorkerRealmsProvider() =>
-        new Broiler.JSeal.Vm.VmEngineProvider { EnableWorkerRealms = true };
-
-    [Fact]
-    public void TheRegisteredVmProviderDeclaresSameRealmCloneButNotWorkerRealms()
+    [Theory]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.WorkerRealms | JsCapabilities.HostScriptSource)]
+    public void AMessageOutlivesTheRealmThatSentIt(string engine)
     {
-        var registered = Provider("broiler-vm");
-        Assert.True(registered.Capabilities.HasFlag(JsCapabilities.StructuredClone));
-        Assert.False(registered.Capabilities.HasFlag(JsCapabilities.WorkerRealms));
+        var provider = Provider(engine);
+        JsDetachedValue sent;
 
-        using var realm = registered.CreateRealm(JsRealmOptions.Default);
-        var copy = realm.Clone(realm.NewObject());
-        Assert.True(copy.IsObject);
-        Assert.Throws<JsCapabilityUnavailableException>(() => realm.Detach(copy));
+        using (var page = provider.CreateRealm(JsRealmOptions.Default))
+        {
+            sent = page.Detach(page.EvaluateHostScript(
+                "(function () { var o = { text: 'from the page', when: new Date(8) }; o.self = o; return o; })()",
+                "test:message-send"));
+        }
+
+        var received = OnAThreadOfItsOwn(() =>
+        {
+            using var worker = provider.CreateRealm(JsRealmOptions.Default);
+            worker.DefineValue(worker.Global, "inbound", worker.Adopt(sent));
+            return Eval(worker,
+                "[inbound.text, inbound.self === inbound, inbound.when instanceof Date, Object.getPrototypeOf(inbound) === Object.prototype].join()",
+                "test:message-read");
+        });
+
+        Assert.Equal("from the page,true,true,true", received);
     }
 
-    [Fact]
-    public void VmWorkerTransportRunsOnTwoThreadsThroughTheGate()
+    [Theory]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.WorkerRealms | JsCapabilities.HostScriptSource)]
+    public void ATransferIsAdoptedOnce(string engine)
     {
-        var provider = VmWorkerRealmsProvider();
-        var page = provider.CreateRealm(JsRealmOptions.Default);
-        var message = page.EvaluateHostScript(
-            "(function () { var o = { text: 'from the page', when: new Date(8) }; o.self = o; return o; })()",
-            "test:vm-worker-send");
-        var sent = page.Detach(message);
+        var provider = Provider(engine);
+        using var sender = provider.CreateRealm(JsRealmOptions.Default);
+        using var receiver = provider.CreateRealm(JsRealmOptions.Default);
+        var message = sender.EvaluateHostScript(
+            "(function () { var b = new ArrayBuffer(2); new Uint8Array(b)[0] = 4; return { b: b, list: [1] }; })()", "test:transfer-once");
+        var buffer = sender.GetProperty(message, "b");
 
-        // The sender is gone before the receiver adopts: a carrier holds data only.
-        page.Dispose();
+        var carrier = sender.Detach(message, [buffer]);
+        Assert.Equal(JsTransferKind.Detached, sender.ClassifyTransferable(buffer));
 
-        string received = string.Empty;
-        JsDetachedValue? reply = null;
+        Assert.True(receiver.TryGetArrayBufferBytes(receiver.GetProperty(receiver.Adopt(carrier), "b"), out var bytes));
+        Assert.Equal(new byte[] { 4, 0 }, bytes);
+
+        // What was transferred is with its one receiver. Neither it nor anyone else gets a second copy.
+        foreach (var late in new[] { receiver, sender })
+        {
+            var refusal = Assert.Throws<JsEngineException>(() => late.Adopt(carrier));
+            Assert.True(refusal.Thrown.IsMissing);
+        }
+
+        // The refusal ends nothing, and a message without a transfer still reaches as many as it is given to.
+        var repeatable = sender.Detach(sender.GetProperty(message, "list"));
+        Assert.False(receiver.Adopt(repeatable) == receiver.Adopt(repeatable));
+        Assert.Equal(1d, sender.GetIndex(sender.Adopt(repeatable), 0).AsNumber);
+    }
+
+    [Theory]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.WorkerRealms | JsCapabilities.HostScriptSource)]
+    public void OfSeveralThreadsAdoptingOneTransferOneHasIt(string engine)
+    {
+        const int threads = 6;
+        var provider = Provider(engine);
+        using var sender = provider.CreateRealm(JsRealmOptions.Default);
+
+        for (var round = 0; round < 5; round++)
+        {
+            var buffer = sender.NewArrayBuffer([1, 2, 3]);
+            var carrier = sender.Detach(buffer, [buffer]);
+            using var together = new Barrier(threads);
+            var got = new int[threads];
+
+            Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, index =>
+                got[index] = OnAThreadOfItsOwn(() =>
+                {
+                    using var realm = provider.CreateRealm(JsRealmOptions.Default);
+                    together.SignalAndWait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+                    try
+                    {
+                        return realm.TryGetArrayBufferBytes(realm.Adopt(carrier), out var bytes) ? bytes.Length : -1;
+                    }
+                    catch (JsEngineException)
+                    {
+                        return 0;
+                    }
+                }));
+
+            Assert.Equal([0, 0, 0, 0, 0, 3], got.Order());
+        }
+    }
+
+    /// <summary>Realms on threads of their own run at the same time, each seeing only what it is sent.</summary>
+    [Theory]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.WorkerRealms | JsCapabilities.HostScriptSource)]
+    public void WorkersRunAtTheSameTimeAndAnswerTheirOwnMessages(string engine)
+    {
+        const int workers = 4;
+        const int messages = 25;
+        var provider = Provider(engine);
+        using var page = provider.CreateRealm(JsRealmOptions.Default);
+        var toWorker = Enumerable.Range(0, workers).Select(_ => new System.Collections.Concurrent.BlockingCollection<JsDetachedValue>()).ToArray();
+        using var toPage = new System.Collections.Concurrent.BlockingCollection<(int Worker, JsDetachedValue Message)>();
+        var ended = TestContext.Current.CancellationToken;
+
+        var running = Enumerable.Range(0, workers).Select(index => new Thread(() =>
+        {
+            using var realm = provider.CreateRealm(JsRealmOptions.Default);
+            var handle = realm.EvaluateHostScript(
+                "var seen = 0; (function (m) { seen++; return { sum: m.list.reduce(function (a, b) { return a + b; }, 0) + m.id, seen: seen }; })",
+                "test:worker-main");
+
+            foreach (var message in toWorker[index].GetConsumingEnumerable(ended))
+                toPage.Add((index, realm.Detach(realm.Invoke(handle, JsValue.Undefined, [realm.Adopt(message)]))), ended);
+        }) { IsBackground = true }).ToArray();
+
+        foreach (var worker in running)
+            worker.Start();
+
+        for (var n = 0; n < messages; n++)
+        {
+            for (var index = 0; index < workers; index++)
+                toWorker[index].Add(page.Detach(page.EvaluateHostScript($"({{ list: [1, 2, {n}], id: {index * 1000} }})", "test:worker-message")), ended);
+        }
+
+        foreach (var queue in toWorker)
+            queue.CompleteAdding();
+
+        var seen = new int[workers];
+        for (var n = 0; n < workers * messages; n++)
+        {
+            Assert.True(toPage.TryTake(out var answer, 30_000, ended), "a worker did not answer");
+            var value = page.Adopt(answer.Message);
+            Assert.Equal(3 + seen[answer.Worker] + (answer.Worker * 1000), page.GetProperty(value, "sum").AsNumber);
+            Assert.Equal(++seen[answer.Worker], page.GetProperty(value, "seen").AsNumber);
+        }
+
+        Assert.All(running, worker => Assert.True(worker.Join(TimeSpan.FromSeconds(30)), "a worker did not finish"));
+        Assert.True(page.GetProperty(page.Global, "seen").IsUndefined);
+    }
+
+    /// <summary>Runs <paramref name="body"/> on a new thread and answers what it answered, or throws what it threw.</summary>
+    private static T OnAThreadOfItsOwn<T>(Func<T> body)
+    {
+        var result = default(T)!;
         Exception? failure = null;
-
-        var worker = new Thread(() =>
+        var thread = new Thread(() =>
         {
             try
             {
-                using var second = provider.CreateRealm(JsRealmOptions.Default);
-                second.DefineValue(second.Global, "inbound", second.Adopt(sent));
-                received = Eval(second,
-                    "[inbound.text, inbound.self === inbound, inbound.when instanceof Date, Object.getPrototypeOf(inbound) === Object.prototype].join()",
-                    "test:vm-worker-read");
-                reply = second.Detach(second.EvaluateHostScript("({ text: 'from the worker' })", "test:vm-worker-reply"));
+                result = body();
             }
             catch (Exception raised)
             {
@@ -293,42 +394,17 @@ public partial class JsealConformanceTests
             }
         });
 
-        worker.Start();
-        Assert.True(worker.Join(TimeSpan.FromSeconds(30)), "the worker realm did not finish");
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "the thread did not finish");
         Assert.Null(failure);
-        Assert.Equal("from the page,true,true,true", received);
-
-        using var home = provider.CreateRealm(JsRealmOptions.Default);
-        Assert.Equal("from the worker", home.ToJsString(home.GetProperty(home.Adopt(reply!), "text")));
-
-        // Repeatable without a transfer list: two adoptions, two independent copies.
-        Assert.False(home.Adopt(reply!) == home.Adopt(reply!));
+        return result;
     }
 
-    [Fact]
-    public void AVmCarrierHoldingATransferIsSingleUseWhichIsWhyWorkerRealmsIsUndeclared()
-    {
-        var provider = VmWorkerRealmsProvider();
-        using var realm = provider.CreateRealm(JsRealmOptions.Default);
-        var buffer = realm.EvaluateHostScript("(function () { var b = new ArrayBuffer(2); new Uint8Array(b)[0] = 4; return b; })()", "test:vm-single-use");
-
-        var carrier = realm.Detach(buffer, [buffer]);
-        Assert.Equal(JsTransferKind.Detached, realm.ClassifyTransferable(buffer));
-
-        Assert.True(realm.TryGetArrayBufferBytes(realm.Adopt(carrier), out var bytes));
-        Assert.Equal(new byte[] { 4, 0 }, bytes);
-
-        // IJsClone.Adopt says a carrier may be adopted more than once; this one may not. The profile
-        // refuses the second claim, and the refusal is explicit rather than a second copy.
-        var second = Assert.Throws<JsEngineException>(() => realm.Adopt(carrier));
-        var refusal = Assert.IsType<Broiler.VM.Profile.JavaScript.JsHostSurfaceException>(second.InnerException);
-        Assert.Equal(Broiler.VM.Profile.JavaScript.JsHostRefusal.CarrierConsumed, refusal.Refusal);
-    }
-
+#if BROILER_VM_JS
     [Fact]
     public void ACarrierFromTheOtherEngineIsRefusedByBothProviders()
     {
-        using var vm = VmWorkerRealmsProvider().CreateRealm(JsRealmOptions.Default);
+        using var vm = Provider("broiler-vm").CreateRealm(JsRealmOptions.Default);
         using var js = Provider("broiler-js").CreateRealm(JsRealmOptions.Default);
 
         var fromVm = vm.Detach(vm.NewObject());

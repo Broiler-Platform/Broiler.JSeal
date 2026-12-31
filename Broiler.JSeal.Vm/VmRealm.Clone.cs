@@ -19,15 +19,10 @@ namespace Broiler.JSeal.Vm;
 /// and the bounds are the profile's, not this provider's.
 /// </para>
 /// <para>
-/// <b>A carrier holding transferred bytes is single-use.</b> The profile moves a transferred buffer's
-/// bytes into the carrier and lets exactly one adoption claim them, atomically, across threads; a
-/// later adoption is refused and surfaces as <see cref="JsEngineException"/>. A carrier made without
-/// a transfer list is repeatable, each adoption an independent copy. This is narrower than
-/// <see cref="IJsClone.Adopt"/>'s "may be adopted more than once" for the transfer case, and is why
-/// <see cref="JsCapabilities.WorkerRealms"/>, which gates <see cref="Detach"/> and <see cref="Adopt"/>,
-/// is not declared (see <see cref="VmEngineProvider.Capabilities"/>);
-/// <see cref="JsCapabilities.StructuredClone"/>, which gates <see cref="Clone"/>, is: a same-realm
-/// clone adopts its carrier exactly once, in the same step.
+/// <b>The profile keeps the contract's rule of one adoption for a transfer.</b> It moves a transferred
+/// buffer's bytes into the carrier and lets exactly one adoption claim them, atomically, across threads;
+/// a later adoption is refused and surfaces as <see cref="JsEngineException"/>. A carrier made without
+/// a transfer list is repeatable, each adoption an independent copy.
 /// </para>
 /// <para>
 /// <b>The carrier is a crossing's result, so every member runs in a step</b> of this realm on the

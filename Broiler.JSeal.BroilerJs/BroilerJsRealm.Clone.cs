@@ -73,7 +73,16 @@ internal partial class BroilerJsRealm
 
         // The carrier holds the engine's clone rather than a JSEAL handle. A handle is only
         // meaningful to the realm that minted it, and this graph is about to be read by another one.
-        return JsProviderClone.Detached(EngineName, CloneInRealm(BroilerJsMarshal.Unwrap(value), transfer));
+        var graph = CloneInRealm(BroilerJsMarshal.Unwrap(value), transfer);
+        return JsProviderClone.Detached(EngineName, transfer.IsEmpty ? graph : new Transferred(graph));
+    }
+
+    /// <summary>What a carrier made with a transfer list holds: a graph that one adoption may have.</summary>
+    private sealed class Transferred(JSValue graph)
+    {
+        private JSValue? _graph = graph;
+
+        internal JSValue? Claim() => Interlocked.Exchange(ref _graph, null);
     }
 
     /// <inheritdoc />
@@ -97,7 +106,14 @@ internal partial class BroilerJsRealm
         // No transfer list on the second clone: a transfer detaches the SENDER's buffers, and the
         // sender already paid that on the way into the carrier. Detaching again here would detach the
         // intermediate, which nothing else will ever read.
-        var payload = JsProviderClone.PayloadOf(detached) as JSValue ?? JSUndefined.Value;
+        var payload = JsProviderClone.PayloadOf(detached) switch
+        {
+            Transferred transferred => transferred.Claim() ?? throw new JsEngineException(
+                "The structured clone was made with a transfer list and has been adopted; what was transferred went with it."),
+            JSValue graph => graph,
+            _ => JSUndefined.Value,
+        };
+
         return BroilerJsMarshal.Wrap(CloneInRealm(payload, transfer: default));
     }
 

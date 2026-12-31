@@ -143,11 +143,11 @@ public partial class JsealConformanceTests
     /// </para>
     /// <para>
     /// <b>Most entries are specifications no registered provider exercises.</b> Both providers declare
-    /// the Document bundle and GuestEval, so the only refusals a test run reaches today are the module
-    /// flags', from broiler-js, and WorkerRealms', from broiler-vm. The others are checked only for
-    /// existence, by <see cref="EveryClaimOfCoverageNamesATheoryDrivenByItsOwnCapability"/>, and run only
-    /// once a provider without the capability is registered; they are not evidence that any provider
-    /// refuses correctly today.
+    /// everything but the module flags, so the only refusals a test run reaches today are those, from
+    /// broiler-js. The others are checked only for existence, by
+    /// <see cref="EveryClaimOfCoverageNamesATheoryDrivenByItsOwnCapability"/>, and run only once a provider
+    /// without the capability is registered; they are not evidence that any provider refuses correctly
+    /// today.
     /// </para>
     /// </remarks>
     private static readonly IReadOnlyDictionary<JsCapabilities, Action<IJsRealm>> CapabilityRefusals =
@@ -553,7 +553,7 @@ public partial class JsealConformanceTests
             Assert.Contains(EnginesDeclaring(WitnessRequirement(capability)), row => (string)row[0] == "broiler-vm");
         }
 
-        // ...and they part at modules, which Broiler.VM witnesses and Broiler.JS refuses...
+        // ...and they part only at modules, which Broiler.VM witnesses and Broiler.JS refuses.
         foreach (var capability in new[] { JsCapabilities.Modules, JsCapabilities.DynamicImport })
         {
             Assert.Equal(["broiler-vm"], EnginesDeclaring(WitnessRequirement(capability)).Select(row => (string)row[0]));
@@ -562,13 +562,7 @@ public partial class JsealConformanceTests
                 row => (string)row[0] == "broiler-js" && (JsCapabilities)row[1] == capability);
         }
 
-        // ...and at worker realms: Broiler.JS witnesses it, Broiler.VM reports a refusal.
-        var workerRows = EnginesDeclaring(WitnessRequirement(JsCapabilities.WorkerRealms)).ToArray();
-        Assert.Contains(workerRows, row => (string)row[0] == "broiler-js");
-        Assert.DoesNotContain(workerRows, row => (string)row[0] == "broiler-vm");
-        Assert.Contains(
-            UndeclaredCapabilities,
-            row => (string)row[0] == "broiler-vm" && (JsCapabilities)row[1] == JsCapabilities.WorkerRealms);
+        Assert.DoesNotContain(UndeclaredCapabilities, row => (string)row[0] == "broiler-vm");
     }
 #else
     /// <summary>A Release build registers Broiler.JS alone, so no VM row can be mistaken for coverage.</summary>

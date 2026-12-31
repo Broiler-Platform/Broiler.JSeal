@@ -23,24 +23,17 @@ public sealed class VmEngineProvider : IJsEngineProvider
     /// <summary>The capabilities available before realm-specific narrowing.</summary>
     /// <remarks>
     /// <para>
-    /// The provider declares Document plus GuestEval, StructuredClone, Modules and DynamicImport. Creation
-    /// removes GuestEval when disallowed, and BinaryData or StructuredClone when the realm turns out not to
-    /// have them.
+    /// The provider declares every flag. Creation removes GuestEval when disallowed, and BinaryData, or
+    /// StructuredClone and WorkerRealms, when the realm turns out not to have them.
     /// </para>
     /// <para>
     /// Every realm implements <see cref="IJsModules"/>. One whose host opens no map refuses a guest's
     /// <c>import()</c> as a module nobody can find.
     /// </para>
     /// <para>
-    /// <b>WorkerRealms is absent although both of its halves run (I18).</b> A realm of this provider
-    /// may be built and driven on any thread, and <c>VmRealm.Detach</c>/<c>Adopt</c> move values
-    /// between two such realms through the profile's own carrier. What does not meet the contract is
-    /// <see cref="IJsClone.Adopt"/>'s promise that a carrier may be adopted more than once: the
-    /// profile makes a carrier holding transferred bytes single-use (VM JSD-0024 section 17), and
-    /// making it repeatable here would need a second serialization after the source buffers are
-    /// already detached, which would break the transfer's failure atomicity. Until an owner decides
-    /// the contract - HTML delivers a transfer to one receiver - the flag stays undeclared, and
-    /// <see cref="EnableWorkerRealms"/> exercises the two halves in tests only.
+    /// A realm may be built and driven on any thread, one thread at a time, and
+    /// <c>VmRealm.Detach</c>/<c>Adopt</c> move values between two such realms through the profile's own
+    /// carrier.
     /// </para>
     /// </remarks>
     public JsCapabilities Capabilities =>
@@ -55,15 +48,7 @@ public sealed class VmEngineProvider : IJsEngineProvider
         JsCapabilities.StructuredClone |
         JsCapabilities.Modules |
         JsCapabilities.DynamicImport |
-        (EnableWorkerRealms ? JsCapabilities.WorkerRealms : JsCapabilities.None);
-
-    /// <summary>
-    /// Declares <see cref="JsCapabilities.WorkerRealms"/>. Internal and test-only: it lets the shared
-    /// worker-realm cases run against this provider's Detach and Adopt without the registered
-    /// provider claiming a capability whose contract it does not fully meet (see
-    /// <see cref="Capabilities"/>).
-    /// </summary>
-    internal bool EnableWorkerRealms { get; init; }
+        JsCapabilities.WorkerRealms;
 
     /// <summary>The programs of host scripts this provider's realms keep and share.</summary>
     internal VmScriptCache Scripts { get; init; } = VmScriptCache.Shared;

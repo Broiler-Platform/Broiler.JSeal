@@ -3,7 +3,8 @@
 [Roadmap index](roadmap.md). I09 and I11 are **complete**, and so are I02, I04, I06 and I08 since
 2026-12-30, against the pinned Broiler.VM `0.1.0-preview.6`. The VM halves of I01, I03, I05, I07,
 I11 and I12, and I14-I17, are released since `0.1.0-preview.4`, against which JSeal adopted I11, I12's
-VM routing and I18's VM clone. I10, I12, I13 and I18 are **partial**; I19 is not started. These
+VM routing and I18's VM clone. I18 is complete since 2026-12-31. I10, I12 and I13 are **partial**, each for
+Broiler.JS alone; I19 is not started. These
 slices concern the host surface and JSeal contracts; missing adapter behavior does not imply the VM
 lacks the underlying language feature. Native host API additions map primarily to VM JSP-10; modules
 to JSW-8; job integration to JSW-7. Structured clone needs explicit owning milestones in the VM
@@ -368,7 +369,12 @@ unavailable API reference with an unrelated adapter fix.
 
 ## I18 — Expose VM cloning through JSeal and enable the earned capability
 
-- **Status:** Partial; WorkerRealms remains. A public `StructuredClone` capability flag (a new bit;
+- **Status:** Complete on 2026-12-31, against the pinned Broiler.VM `0.1.0-preview.6`: broiler-vm declares
+  WorkerRealms and its test gate is gone. What stood in the way was `IJsClone.Adopt`'s promise that any
+  carrier may be adopted more than once. The contract now says what HTML does, that a transfer goes to
+  one receiver; both providers enforce it, and carriers without a transfer stay repeatable. HtmlBridge, the
+  one known consumer, adopts a transferring carrier once on every path. The history follows. A public
+  `StructuredClone` capability flag (a new bit;
   existing values unchanged) separates same-realm cloning from WorkerRealms, as J18 decided; it is
   declared for broiler-js, whose pinned engine's deviations from HTML StructuredSerialize are
   recorded as gaps in [the guide](jseal.md), and **for broiler-vm since 2026-09-23**, against the
@@ -379,9 +385,7 @@ unavailable API reference with an unrelated adapter fix.
   VM `0.1.0-preview.4`); it passed both configurations and the J19 candidate lane against local
   candidate `0.1.0-preview.4.local.7`, built from the merged wave-10 VM tree and never published. It
   merges with the VM release and pin update. `Clone(Missing)` is undefined on both providers and a
-  Missing transfer entry is the engine's DataCloneError. WorkerRealms is **not** declared for
-  broiler-vm: its transfer carriers are single-use, which contradicts `IJsClone.Adopt`'s promise of
-  repeatable adoption; second-thread transport is exercised only through an internal test gate.
+  Missing transfer entry is the engine's DataCloneError.
 - **Owner / prerequisites:** JSeal VM provider; I17 package available, J18-J19.
 - **Work:** Implement Clone, Detach, Adopt, and ClassifyTransferable with engine-native operations.
   Adopt any separately designed same-realm clone capability without changing existing enum values.

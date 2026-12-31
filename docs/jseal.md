@@ -308,7 +308,7 @@ external browser. Flag values are public contract and are pinned by a test; a ne
 | GlobalIsVariableScope, ReentrantHostCalls | Yes | Yes |
 | BinaryData | Yes; SharedArrayBuffer excluded from byte reads | Yes; creation checks binary intrinsics |
 | StructuredClone | Yes | Yes (I18); creation checks one clone at handover |
-| WorkerRealms | Yes, including structured clone transfer | No; a transfer carrier is single-use (I18) |
+| WorkerRealms | Yes, including structured clone transfer | Yes, including structured clone transfer (I18) |
 | Modules, DynamicImport | Only when ModuleSupport returns true, and then not the contract below | Yes (I13) |
 
 The [JS provider](../Broiler.JSeal.BroilerJs/BroilerJsEngineProvider.cs) treats a missing, false or
@@ -357,8 +357,8 @@ accounts for every single flag, for every registered provider:
   rule and nothing more. The module flags gate no member: a realm without Modules does not implement
   `IJsModules`, and an `import()` in one without DynamicImport rejects. Test reports therefore list each
   refusal by provider and flag. A refusal is never counted as a witness. The refusals that run today are
-  WorkerRealms (broiler-vm) and the two module flags (broiler-js); the other specified refusals are
-  checked only for existence until a provider without the flag is registered.
+  the two module flags', from broiler-js; the other specified refusals are checked only for existence
+  until a provider without the flag is registered.
 - **Absence only.** GlobalIsVariableScope and ReentrantHostCalls gate no member, and the contract does
   not say what an engine without them does. Their rows,
   `AnUndeclaredCapabilityWithNoGatedMemberIsOnlyAbsent`, assert only that the realm does not declare
@@ -379,9 +379,9 @@ flag, requiring at most HostScriptSource besides it, so a provider that declares
 unrelated one is still witnessed. They also check that every provider/flag pair is witnessed,
 refused or absent-only, exactly once. A removed
 witness, a renamed witness or a provider dropped from witness rows fails the suite. In Release-VM,
-the suite checks registered identities rather than a count: both broiler-js and broiler-vm run the
-Document witnesses and StructuredClone; broiler-js witnesses WorkerRealms, which broiler-vm refuses;
-broiler-vm witnesses the module flags, which broiler-js refuses. Release registers only broiler-js. These checks inventory capability claims. They do not
+the suite checks registered identities rather than a count: both broiler-js and broiler-vm run every
+witness but the module flags', which broiler-vm runs and broiler-js refuses. Release registers only
+broiler-js. These checks inventory capability claims. They do not
 prove complete engine semantics.
 
 **Same-realm structured clone (StructuredClone, I18).** J18 decided that same-realm cloning needs its
@@ -395,9 +395,14 @@ cover cycles, the brands the engines support, uncloneable values, holes, accesso
 wrappers and array properties, transfer failure atomicity, source detachment and destination-realm
 ownership. The VM provider declares StructuredClone since its `0.1.0-preview.4` pin, over the
 profile's own carrier (`JsHostRealm.DetachClone`/`AdoptClone`), and passes every shared case with no
-gap. It does not declare WorkerRealms: the profile makes a carrier holding transferred bytes
-single-use, which contradicts `IJsClone.Adopt`'s promise of repeatable adoption, so its `Detach` and
-`Adopt` run only behind an internal test gate.
+gap.
+
+**A transfer is adopted once (WorkerRealms, I18).** `Detach` makes a carrier that belongs to no realm and
+may outlive the one that made it. Without a transfer list it may be adopted any number of times, each
+adoption an independent copy. With one, what was transferred goes to one receiver, as HTML delivers it:
+the first adoption to begin has it, on whichever thread, and every later one is refused with
+`JsEngineException`. Both providers enforce it. `IJsClone.Adopt` used to promise repeatable adoption for
+both, which no host relied on and Broiler.VM does not offer: it moves the bytes instead of copying them.
 
 The flag says that `Clone` works and that a refused value fails with `JsEngineException`; it does not
 certify that a provider's engine answers every value as HTML's StructuredSerialize does. The known
@@ -421,9 +426,7 @@ and instance per realm. It takes what the profile installs for its command line 
 (`print`, `read` and `$262`) off the global before any script runs. It reuses the active execution step
 for callbacks and opens a host turn for external calls. Promises, buffer reads and writes, and deletions on an exotic object are operations of
 the profile's host surface and reach no global a page can replace; an indexed setter goes through
-`Proxy` and `Reflect.set`, both captured when the realm was created. Clone refuses
-StructuredClone, Detach and Adopt refuse WorkerRealms, and ClassifyTransferable returns
-NotTransferable on a live VM realm. These mechanisms
+`Proxy` and `Reflect.set`, both captured when the realm was created. These mechanisms
 do not expand the threading contract or provide unhandled-rejection reporting.
 
 ## Registration and selection

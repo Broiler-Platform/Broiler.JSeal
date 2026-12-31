@@ -154,12 +154,21 @@ public interface IJsClone
     /// Materialises <paramref name="detached"/> into this realm — the second of the two clones.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Called on the <em>receiving</em> thread, so the objects it mints are the receiving realm's own
-    /// and share no identity with the sender's. A carrier may be adopted more than once; each adoption
-    /// is an independent copy, which is what one message delivered to two realms would need.
+    /// and share no identity with the sender's.
+    /// </para>
+    /// <para>
+    /// <b>A carrier made without a transfer list may be adopted more than once</b>, into one realm or
+    /// several; each adoption is an independent copy, which is what one message delivered to several
+    /// realms needs. <b>One made with a transfer list is adopted once.</b> What was transferred moves to
+    /// one receiver, as HTML has it, so a second adoption is refused, on whichever thread it comes. The
+    /// first one to begin has it, whether or not it succeeds.
+    /// </para>
     /// </remarks>
     /// <exception cref="JsEngineException">
-    /// The carrier was minted by a different engine, so this realm cannot walk its graph.
+    /// The carrier was minted by a different engine, so this realm cannot walk its graph; or it was made
+    /// with a transfer list and has been adopted.
     /// </exception>
     /// <exception cref="JsCapabilityUnavailableException">The realm lacks <see cref="JsCapabilities.WorkerRealms"/>.</exception>
     JsValue Adopt(JsDetachedValue detached);
