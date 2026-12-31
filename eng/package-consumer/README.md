@@ -42,14 +42,14 @@ The .NET SDK and framework remain installed prerequisites. No sibling engine che
 
 ## Checks and failure controls
 
-Each provider must create a realm, evaluate `6 * 7`, return a parenthesized non-ASCII string,
-invoke a native host callback with the correct realm/arguments, and dispose idempotently. Disposed
+Each provider must create a realm, evaluate `6 * 7`, return a parenthesized non-ASCII string, format a
+number for a locale, invoke a native host callback with the correct realm/arguments, and dispose idempotently. Disposed
 realms must reject queued work. The expected assembly floor is explicit in `Program.cs`:
 
 | Consumer | Required assemblies (in addition to `Broiler.JSeal`) |
 |---|---|
 | BroilerJs | `Broiler.JSeal.BroilerJs`, `Broiler.JavaScript.Runtime`, `BuiltIns`, `Globals`, `Modules`, `Storage` |
-| Vm | `Broiler.JSeal.Vm`, `Broiler.VM.Runtime`, `Broiler.VM.Profile.JavaScript`, `Broiler.VM.Profile.JavaScript.Compiler` |
+| Vm | `Broiler.JSeal.Vm`, `Broiler.VM.Runtime`, `Broiler.VM.Profile.JavaScript`, `Broiler.VM.Profile.JavaScript.Compiler`, `Broiler.VM.Profile.JavaScript.Intl` |
 
 J03 adds ordinary, zero-argument and strict function `arguments` checks for both providers. The JS
 consumer also evaluates `(function(x){ return eval('arguments[0] + x'); })(7)` and requires 14;

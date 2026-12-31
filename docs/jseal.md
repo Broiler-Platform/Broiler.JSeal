@@ -423,7 +423,11 @@ calling `Clone`. The Broiler.JS rows are an upstream clone fix taken through a p
 
 The [VM provider](../Broiler.JSeal.Vm/VmEngineProvider.cs) owns one runtime, verified bootstrap artifact
 and instance per realm. It takes what the profile installs for its command line and for test262
-(`print`, `read` and `$262`) off the global before any script runs. It reuses the active execution step
+(`print`, `read` and `$262`) off the global before any script runs. Every optional surface of the
+profile is admitted, Intl and Temporal with the CLDR data of `Broiler.VM.Profile.JavaScript.Intl`.
+**Local time is UTC and the default locale is `en-US`** in every VM realm, whatever the host's are: the
+profile takes neither from its composition yet (VM JSD-0053 section 7), where Broiler.JS uses the
+process's. It reuses the active execution step
 for callbacks and opens a host turn for external calls. Promises, buffer reads and writes, and deletions on an exotic object are operations of
 the profile's host surface and reach no global a page can replace; an indexed setter goes through
 `Proxy` and `Reflect.set`, both captured when the realm was created. These mechanisms

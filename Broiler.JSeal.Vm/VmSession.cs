@@ -5,6 +5,7 @@ using Broiler.VM.Abstractions;
 using Broiler.VM.Profile.JavaScript;
 using Broiler.VM.Profile.JavaScript.Compiler;
 using Broiler.VM.Profile.JavaScript.Format;
+using Broiler.VM.Profile.JavaScript.Intl;
 
 namespace Broiler.JSeal.Vm;
 
@@ -43,8 +44,9 @@ internal sealed class VmSession : IDisposable
     /// </summary>
     internal static VmSession Open(VmHostBridge bridge, VmSourceProvider sources)
     {
+        // Every optional surface of the profile's. Intl and Temporal need the locale data handed over.
         var catalog = VmCatalog.CreateBuilder()
-            .Add(JavaScriptProfile.DescriptorHostingRealms(bridge))
+            .Add(JavaScriptProfile.DescriptorComposing(new JsComposition { HostSurface = bridge, IntlData = JsCldrData.Instance }))
             .Build();
 
         var created = VmRuntime.Create(catalog, Options(sources));

@@ -11,6 +11,7 @@
   <ItemGroup>
     <PackageReference Include="Broiler.VM.Profile.JavaScript" />
     <PackageReference Include="Broiler.VM.Profile.JavaScript.Compiler" />
+    <PackageReference Include="Broiler.VM.Profile.JavaScript.Intl" />
     <PackageReference Include="Broiler.VM.Runtime" />
   </ItemGroup>
 

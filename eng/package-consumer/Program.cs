@@ -13,7 +13,7 @@ using Broiler.JSeal.BroilerJs;
 string[] jsAssemblies = ["Broiler.JSeal.BroilerJs", "Broiler.JavaScript.Runtime", "Broiler.JavaScript.BuiltIns",
     "Broiler.JavaScript.Globals", "Broiler.JavaScript.Modules", "Broiler.JavaScript.Storage"];
 string[] vmAssemblies = ["Broiler.JSeal.Vm", "Broiler.VM.Runtime", "Broiler.VM.Profile.JavaScript",
-    "Broiler.VM.Profile.JavaScript.Compiler"];
+    "Broiler.VM.Profile.JavaScript.Compiler", "Broiler.VM.Profile.JavaScript.Intl"];
 #if CONSUMER_BOTH
 IJsEngineProvider[] providers = [new BroilerJsEngineProvider(), new VmEngineProvider()];
 string[] requiredAssemblies = ["Broiler.JSeal", .. jsAssemblies, .. vmAssemblies];
@@ -85,6 +85,9 @@ void Exercise(IJsEngineProvider provider)
     Require(realm.EvaluateClassicScript("6 * 7", "consumer:number").AsNumber == 42, $"{name}: primitive evaluation");
     // Parentheses keep this an expression, rather than a directive-prologue string.
     Require(realm.EvaluateClassicScript("('Grüße')", "consumer:string").AsString == "Grüße", $"{name}: UTF-8 string");
+
+    Require(realm.EvaluateClassicScript("new Intl.NumberFormat('de-DE').format(1234.5)", "consumer:intl").AsString == "1.234,5",
+        $"{name}: locale data");
 
     // Exercise arguments creation through the packaged provider, without preloading Modules.
     Require(realm.EvaluateClassicScript("(function(x){ return arguments[0]; })(7)",
