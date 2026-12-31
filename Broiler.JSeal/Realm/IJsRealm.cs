@@ -38,5 +38,44 @@ public interface IJsRealm : IJsValues, IJsMembers, IJsCalls, IJsJobs, IJsSource,
     /// diagnostic.
     /// </summary>
     string EngineName { get; }
+
+    /// <summary>
+    /// Runs host work that reaches into this realm many times as one entry into it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>It saves entries and changes nothing else.</b> An operation made while none of the realm's code
+    /// is running has to enter the realm first, and on some engines that costs far more than the
+    /// operation: Broiler.VM runs whatever touches a realm on a thread of the realm's. A host that
+    /// installs a document's members, or reads a hundred properties in a row, does it in here and
+    /// enters once. Every operation answers as it would have, the jobs it queues wait for the host to
+    /// drain them, and what <paramref name="body"/> throws leaves as it was thrown.
+    /// </para>
+    /// <para>
+    /// <b>The body may run on another thread, as a host function may</b>, while the calling thread waits
+    /// for it. The caller's execution context goes with it: its <c>AsyncLocal</c> values and its culture.
+    /// What the host keeps in the thread itself, a thread static or a synchronization context, does not.
+    /// </para>
+    /// <para>
+    /// Where the realm is entered already (<see cref="IsEntered"/>), the body is run and that is all.
+    /// </para>
+    /// </remarks>
+    void RunTurn(Action body)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        body();
+    }
+
+    /// <summary>
+    /// Whether the calling thread is inside this realm: in its script, in a host function that script
+    /// called, in a job, or in a turn.
+    /// </summary>
+    /// <remarks>
+    /// It is what a host asks before it does something that belongs after the last script has returned,
+    /// as a microtask checkpoint does. A turn counts, whether or not it has run any script. An adopted
+    /// realm (<see cref="IJsRealmAdoption"/>) knows of the script it was asked to run and of the host
+    /// functions it made, and not of what the host runs in the context by the engine's own means.
+    /// </remarks>
+    bool IsEntered => throw new NotSupportedException($"The '{EngineName}' provider does not say whether its realms are entered.");
 }
 

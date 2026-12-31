@@ -71,6 +71,28 @@ internal partial class VmRealm : IJsRealm
         }
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// One turn of the profile's, with the realm's step open for all of it, so that every crossing in it is
+    /// the in-step case of <see cref="InStep{TState, TResult}"/>.
+    /// </remarks>
+    public void RunTurn(Action body)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+
+        InStep(body, static (_, body) => body());
+    }
+
+    /// <inheritdoc />
+    public bool IsEntered
+    {
+        get
+        {
+            ThrowIfDisposed();
+            return Host.IsCurrent;
+        }
+    }
+
     /// <summary>The VM realm, which is only meaningful inside a step.</summary>
     private JsHostRealm Host =>
         _bridge.Realm ?? throw new JsEngineException(

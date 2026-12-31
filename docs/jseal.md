@@ -95,6 +95,16 @@ and [IJsClone.cs](../Broiler.JSeal/Realm/IJsClone.cs). Error and DomError return
 the callback to throw; callers must not assume an engine-specific CLR type from those factories.
 Unsupported capabilities use JsCapabilityUnavailableException.
 
+**`IJsRealm.RunTurn` makes one entry of many operations.** Outside the realm's own code, every operation
+enters the realm by itself, and on Broiler.VM an entry is an invocation of the instance. A host that
+installs a document's members, or reads many properties in a row, does it in a turn and enters once. A
+turn changes no answer, drains no jobs, and lets what its body throws leave as it was thrown. The body
+may run on another thread than the caller's, as host functions do; the caller waits, and its execution
+context flows into the body. `IsEntered` answers whether the calling thread is inside the realm - in its
+script, in a host function or a job, or in a turn - which a host asks before a microtask checkpoint. Both
+members have default bodies, so an out-of-tree provider still compiles: `RunTurn` runs its body, and
+`IsEntered` throws `NotSupportedException`.
+
 **`IsFunction` reports callability, including callable proxies.** The Broiler.JS provider uses the
 engine's `IsFunction` predicate before classifying general objects. It retains the proxy's own
 identity, without reading guest properties or unwrapping its target. Revocation leaves a callable
