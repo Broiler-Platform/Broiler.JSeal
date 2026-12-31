@@ -128,6 +128,7 @@ public partial class JsealConformanceTests
             // Modules also passes every case of the contract; see EveryModuleContractGapNamesACaseAndAReason.
             [JsCapabilities.Modules] = nameof(AModuleGraphIsLoadedLinkedAndEvaluatedThroughTheRealmsMap),
             [JsCapabilities.DynamicImport] = nameof(AGuestImportIsAnsweredByTheRealmsMap),
+            [JsCapabilities.JobContexts] = nameof(AJobRunsInTheContextItsCallbackWasRegisteredIn),
         };
 
     /// <summary>
@@ -139,12 +140,13 @@ public partial class JsealConformanceTests
     /// <see cref="JsCapabilityUnavailableException"/> naming it, which is the contract's documented
     /// rule for an unsupported capability (<see cref="JsCapabilities"/>). The two module flags have no
     /// member to call: a realm without Modules does not implement <see cref="IJsModules"/>, and a guest's
-    /// <c>import()</c> rejects in a realm without DynamicImport.
+    /// <c>import()</c> rejects in a realm without DynamicImport. Without JobContexts it is the realm that is
+    /// refused, to a host that asks for one with them.
     /// </para>
     /// <para>
     /// <b>Most entries are specifications no registered provider exercises.</b> Both providers declare
-    /// everything but the module flags, so the only refusals a test run reaches today are those, from
-    /// broiler-js. The others are checked only for existence, by
+    /// everything but the module flags and JobContexts, so the only refusals a test run reaches today are
+    /// those, from broiler-js. The others are checked only for existence, by
     /// <see cref="EveryClaimOfCoverageNamesATheoryDrivenByItsOwnCapability"/>, and run only once a provider
     /// without the capability is registered; they are not evidence that any provider refuses correctly
     /// today.
@@ -172,6 +174,9 @@ public partial class JsealConformanceTests
             [JsCapabilities.StructuredClone] = RefusesStructuredClone,
             [JsCapabilities.Modules] = realm => Assert.False(realm is IJsModules),
             [JsCapabilities.DynamicImport] = RefusesAGuestsImport,
+            [JsCapabilities.JobContexts] = realm =>
+                AssertRefused(realm, JsCapabilities.JobContexts, () =>
+                    Provider(realm.EngineName).CreateRealm(new JsRealmOptions { JobContexts = new Parties() })),
         };
 
     /// <summary>
@@ -516,7 +521,8 @@ public partial class JsealConformanceTests
         Assert.Equal(1u << 9, (uint)JsCapabilities.BinaryData);
         Assert.Equal(1u << 10, (uint)JsCapabilities.ClassicScriptSource);
         Assert.Equal(1u << 11, (uint)JsCapabilities.StructuredClone);
-        Assert.Equal(12, SingleCapabilities().Count());
+        Assert.Equal(1u << 12, (uint)JsCapabilities.JobContexts);
+        Assert.Equal(13, SingleCapabilities().Count());
 
         Assert.Equal(
             JsCapabilities.HostScriptSource | JsCapabilities.ClassicScriptSource | JsCapabilities.Promises |
@@ -551,8 +557,8 @@ public partial class JsealConformanceTests
             Assert.Equal(JsEngineRegistry.All.Count, EnginesDeclaring(WitnessRequirement(capability)).Count());
         }
 
-        // ...and they part only at modules, which Broiler.VM witnesses and Broiler.JS refuses.
-        foreach (var capability in new[] { JsCapabilities.Modules, JsCapabilities.DynamicImport })
+        // ...and they part only at modules and job contexts, which Broiler.VM witnesses and Broiler.JS refuses.
+        foreach (var capability in new[] { JsCapabilities.Modules, JsCapabilities.DynamicImport, JsCapabilities.JobContexts })
         {
             Assert.Equal(
                 ["broiler-vm", "broiler-vm-interpreted"],

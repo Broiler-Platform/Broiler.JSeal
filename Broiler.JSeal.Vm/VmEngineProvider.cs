@@ -94,7 +94,8 @@ public sealed class VmEngineProvider : IJsEngineProvider
         JsCapabilities.StructuredClone |
         JsCapabilities.Modules |
         JsCapabilities.DynamicImport |
-        JsCapabilities.WorkerRealms;
+        JsCapabilities.WorkerRealms |
+        JsCapabilities.JobContexts;
 
     /// <summary>The programs of host scripts this provider's realms keep and share, when not the form's.</summary>
     internal VmScriptCache? Scripts { get; init; }
@@ -107,7 +108,7 @@ public sealed class VmEngineProvider : IJsEngineProvider
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        var bridge = new VmHostBridge();
+        var bridge = options.JobContexts is { } contexts ? new VmJobContextBridge(contexts) : new VmHostBridge();
         var form = Form;
         var sources = new VmSourceProvider(form, options.AllowGuestEval, Scripts ?? form.Scripts);
         var session = VmSession.Open(bridge, sources, InstructionsPerEntry);

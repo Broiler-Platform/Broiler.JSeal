@@ -310,6 +310,7 @@ external browser. Flag values are public contract and are pinned by a test; a ne
 | StructuredClone | Yes | Yes (I18); creation checks one clone at handover |
 | WorkerRealms | Yes, including structured clone transfer | Yes, including structured clone transfer (I18) |
 | Modules, DynamicImport | Only when ModuleSupport returns true, and then not the contract below | Yes (I13) |
+| JobContexts | No; refuses to build or adopt a realm that asks for it | Yes |
 
 The [JS provider](../Broiler.JSeal.BroilerJs/BroilerJsEngineProvider.cs) treats a missing, false or
 throwing ModuleSupport callback as unsupported. Its Modules package also supplies ordinary arguments
@@ -342,6 +343,40 @@ reason, the graphs it can see the pinned engine would run wrongly, including eve
 `import()`. [The module contract design](jseal.modules.md) holds the rules, what each adapter does, each
 refusal, and the remaining gaps.
 
+### Whose job is it
+
+A realm may speak for more than one party: a page, and the frames in it. Which of them is speaking is the
+host's own state, switched before a frame's script runs and switched back after it. A promise reaction runs
+later than that, when the queue is drained and the page is speaking, and would run with the page's cookies,
+address and rights. So the host may say whose a job is:
+
+```csharp
+sealed class Frames : IJsJobContexts
+{
+    // Asked as script registers a callback: who is speaking now?
+    public object? Capture() => _speaking;
+
+    // Asked when the job is due: run it as that one, or leave it out if its document has gone.
+    public void Run(object? context, Action job)
+    {
+        if (context is not Document { IsCurrent: true } document) return;
+        using (Speak(document)) job();
+    }
+}
+
+if (provider.Capabilities.HasFlag(JsCapabilities.JobContexts))
+    realm = provider.CreateRealm(new JsRealmOptions { JobContexts = frames });
+```
+
+These are ECMAScript's `HostMakeJobCallback` and `HostCallJobCallback`. [IJsJobContexts](../Broiler.JSeal/Realm/IJsJobContexts.cs)
+lists what is asked about: promise reactions, `await`, thenables, `FinalizationRegistry` cleanup and what an
+`import()` leads to, however late the module map completes it. Jobs the host queues itself are not. A
+realm built without the option is not asked and does not pay for it.
+
+It is a boundary between parties, so nothing about it is silent: a provider that cannot ask refuses to build
+the realm, and a host that raises an error instead of answering ends the entry that asked, rather than have
+a callback run as the wrong party.
+
 ### Capability coverage
 
 [JsealConformanceTests.Capabilities.cs](../Broiler.JSeal.Tests/JsealConformanceTests.Capabilities.cs)
@@ -355,10 +390,11 @@ accounts for every single flag, for every registered provider:
   `AnUndeclaredCapabilityIsAnExplicitRefusalNotAPass`. That row asserts the realm lacks the flag and
   calls the gated member, which must throw JsCapabilityUnavailableException, the contract's documented
   rule and nothing more. The module flags gate no member: a realm without Modules does not implement
-  `IJsModules`, and an `import()` in one without DynamicImport rejects. Test reports therefore list each
-  refusal by provider and flag. A refusal is never counted as a witness. The refusals that run today are
-  the two module flags', from broiler-js; the other specified refusals are checked only for existence
-  until a provider without the flag is registered.
+  `IJsModules`, and an `import()` in one without DynamicImport rejects. JobContexts gates an option of the
+  realm's creation. Test reports therefore list each refusal by provider and flag. A refusal is never counted
+  as a witness. The refusals that run today are those of the two module flags and JobContexts, from
+  broiler-js; the other specified refusals are checked only for existence until a provider without the flag
+  is registered.
 - **Absence only.** GlobalIsVariableScope and ReentrantHostCalls gate no member, and the contract does
   not say what an engine without them does. Their rows,
   `AnUndeclaredCapabilityWithNoGatedMemberIsOnlyAbsent`, assert only that the realm does not declare
@@ -366,8 +402,8 @@ accounts for every single flag, for every registered provider:
 
 A kind with no row in a build (for example absence only) reports one placeholder row,
 `(no registered provider lacks one)`, which asserts that the kind really is empty; xUnit fails a theory
-with no data. In Release the module witnesses have no rows, because no registered provider declares the
-flags, and are reported as skipped.
+with no data. In Release the witnesses of the module flags and of JobContexts have no rows, because no
+registered provider declares the flags, and are reported as skipped.
 
 The module flags' two witnesses are the shortest path through the contract. A provider that declares
 Modules also passes every provider-neutral case of it
@@ -379,9 +415,9 @@ flag, requiring at most HostScriptSource besides it, so a provider that declares
 unrelated one is still witnessed. They also check that every provider/flag pair is witnessed,
 refused or absent-only, exactly once. A removed
 witness, a renamed witness or a provider dropped from witness rows fails the suite. In Release-VM,
-the suite checks registered identities rather than a count: both broiler-js and broiler-vm run every
-witness but the module flags', which broiler-vm runs and broiler-js refuses. Release registers only
-broiler-js. These checks inventory capability claims. They do not
+the suite checks registered identities rather than a count: broiler-js and broiler-vm, which runs a second
+time as broiler-vm-interpreted, run every witness but those of the module flags and JobContexts, which
+broiler-vm runs and broiler-js refuses. Release registers only broiler-js. These checks inventory capability claims. They do not
 prove complete engine semantics.
 
 **Same-realm structured clone (StructuredClone, I18).** J18 decided that same-realm cloning needs its

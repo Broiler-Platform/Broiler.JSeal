@@ -659,9 +659,29 @@ internal sealed class VmModuleMap : IJsModuleMap
                 }
             }
 
-            // The import's own walk has run as far as it can; asking its root for its evaluation
-            // promise joins that walk rather than starting another, and tells the map when it settles.
-            StartEvaluation(realm, _modules[graph.RootKey]);
+            // The import evaluates its graph from a job, in the context it was made in. Asked for here, the
+            // evaluation would start at once and in nobody's, so the map asks from behind that job.
+            var root = _modules[graph.RootKey];
+
+            if (!root.Started)
+                realm.EnqueueJob(() => Join(root));
+        });
+    }
+
+    /// <summary>
+    /// Joins the evaluation an import has started, so that the map knows when it settles. One it has not
+    /// started stays as it is: the host left its job out, because the document that made it has gone, and
+    /// that is no reason for the module to run now.
+    /// </summary>
+    private void Join(VmModule root)
+    {
+        if (IsClosed)
+            return;
+
+        _realm.InStep(realm =>
+        {
+            if (Classify(realm, root.Key.Value, root.Covering, out _) is not JsModuleStatus.Linked)
+                StartEvaluation(realm, root);
         });
     }
 

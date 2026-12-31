@@ -116,7 +116,7 @@ public sealed class BroilerJsEngineProvider : IJsEngineProvider, IJsRealmAdoptio
     /// <inheritdoc />
     public IJsRealm CreateRealm(JsRealmOptions options)
     {
-        ArgumentNullException.ThrowIfNull(options);
+        RefuseJobContexts(options);
         return EnableModuleContract ? new BroilerJsModuleRealm(this, options) : new BroilerJsRealm(this, options);
     }
 
@@ -130,7 +130,7 @@ public sealed class BroilerJsEngineProvider : IJsEngineProvider, IJsRealmAdoptio
     /// </remarks>
     public bool TryAdopt(object engineRealm, JsRealmOptions options, [NotNullWhen(true)] out IJsRealm? realm)
     {
-        ArgumentNullException.ThrowIfNull(options);
+        RefuseJobContexts(options);
 
         if (engineRealm is Broiler.JavaScript.Engine.JSContext context)
         {
@@ -140,6 +140,18 @@ public sealed class BroilerJsEngineProvider : IJsEngineProvider, IJsRealmAdoptio
 
         realm = null;
         return false;
+    }
+
+    /// <summary>
+    /// Refuses a realm that is to ask its host about jobs, which this engine cannot: built without, it would
+    /// run one party's callbacks as another.
+    /// </summary>
+    private void RefuseJobContexts(JsRealmOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (options.JobContexts is not null)
+            throw new JsCapabilityUnavailableException(Name, JsCapabilities.JobContexts);
     }
 
     // One instance, however often and from whichever thread it is registered: a new one per call would

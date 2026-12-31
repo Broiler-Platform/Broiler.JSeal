@@ -164,6 +164,7 @@ internal sealed partial class VmRealm : IJsRealm, IJsModules
         var result = default(TResult);
         ExceptionDispatchInfo? failure = null;
 
+        _bridge.Raised = null;
         _bridge.Pending = asked =>
         {
             try
@@ -183,9 +184,14 @@ internal sealed partial class VmRealm : IJsRealm, IJsModules
         {
             var answer = $"the Broiler.VM instance answered {outcome.Outcome}/{outcome.Reason} for a host turn";
 
-            // Any other refusal, of a second thread's turn while one is running for instance, ends nothing.
+            // What the host raised, or any other refusal, of a second thread's turn while one is running for
+            // instance, ends this turn and not the realm.
             if (_session.Instance.State is not VmInstanceState.Faulted)
-                throw new JsEngineException(answer, failure?.SourceException);
+            {
+                throw _bridge.Raised is { } raised
+                    ? new JsEngineException($"The host raised an error where the engine cannot go on without its answer: {raised.Message}", raised)
+                    : new JsEngineException(answer, failure?.SourceException);
+            }
 
             _ended = outcome.Outcome is VmOutcome.ResourceExhaustion
                 ? VmAllowances.Spent(outcome.Diagnostics, _session.InstructionsPerEntry)

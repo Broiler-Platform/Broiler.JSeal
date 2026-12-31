@@ -131,6 +131,16 @@ public enum JsCapabilities : uint
     StructuredClone = 1 << 11,
 
     /// <summary>
+    /// Asks the host which context each of the guest's jobs belongs to, and has the host run it there, in a
+    /// realm built with <see cref="JsRealmOptions.JobContexts"/>. See <see cref="IJsJobContexts"/>.
+    /// </summary>
+    /// <remarks>
+    /// A provider without it refuses to build such a realm. Broiler.JS is without it: a host of its own can put
+    /// a <c>SynchronizationContext</c> of its own around the script, which that engine's promises capture.
+    /// </remarks>
+    JobContexts = 1 << 12,
+
+    /// <summary>
     /// The baseline composite for document hosts. GuestEval is optional and excluded.
     /// Declaring this composite does not establish browser integration or complete JavaScript support.
     /// </summary>

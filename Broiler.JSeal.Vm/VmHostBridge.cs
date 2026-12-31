@@ -27,7 +27,7 @@ namespace Broiler.JSeal.Vm;
 /// <c>TypeError</c>.
 /// </para>
 /// </remarks>
-internal sealed class VmHostBridge : IJsHostSurface, IJsHostModuleLoader
+internal class VmHostBridge : IJsHostSurface, IJsHostModuleLoader
 {
     /// <summary>The realm the profile handed over, or null before instantiation completed.</summary>
     internal JsHostRealm? Realm { get; private set; }
@@ -126,6 +126,11 @@ internal sealed class VmHostBridge : IJsHostSurface, IJsHostModuleLoader
 
     /// <summary>The one crossing waiting for a step.</summary>
     internal Action<JsHostRealm>? Pending { get; set; }
+
+    /// <summary>
+    /// What the host raised where the profile could only end the operation, for whoever made that operation.
+    /// </summary>
+    internal Exception? Raised { get; set; }
 
     /// <inheritdoc />
     /// <remarks>
