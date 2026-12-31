@@ -1,5 +1,5 @@
 using System.Reflection;
-using System.Text.Json;
+using System.Text.Json.Nodes;
 using Broiler.JSeal;
 #if CONSUMER_VM || CONSUMER_BOTH
 using Broiler.JSeal.Vm;
@@ -13,7 +13,8 @@ using Broiler.JSeal.BroilerJs;
 string[] jsAssemblies = ["Broiler.JSeal.BroilerJs", "Broiler.JavaScript.Runtime", "Broiler.JavaScript.BuiltIns",
     "Broiler.JavaScript.Globals", "Broiler.JavaScript.Modules", "Broiler.JavaScript.Storage"];
 string[] vmAssemblies = ["Broiler.JSeal.Vm", "Broiler.VM.Runtime", "Broiler.VM.Profile.JavaScript",
-    "Broiler.VM.Profile.JavaScript.Compiler", "Broiler.VM.Profile.JavaScript.Intl"];
+    "Broiler.VM.Profile.JavaScript.Compiler", "Broiler.VM.Profile.JavaScript.Intl", "Broiler.VM.Profile.MachineCode",
+    "Broiler.VM.Ubc", "Broiler.VM.Emitter.Bytecode", "Broiler.VM.Emitter.X86"];
 #if CONSUMER_BOTH
 IJsEngineProvider[] providers = [new BroilerJsEngineProvider(), new VmEngineProvider()];
 string[] requiredAssemblies = ["Broiler.JSeal", .. jsAssemblies, .. vmAssemblies];
@@ -47,6 +48,14 @@ using (var vmRealm = JsEngineRegistry.Find("broiler-vm")!.CreateRealm(JsRealmOpt
 }
 #endif
 
+var result = new JsonObject
+{
+    ["provider"] = string.Join("+", providers.Select(p => p.Name)),
+    ["checks"] = Names(checks),
+};
+
+#if !CONSUMER_AOT
+// Ahead-of-time compiled there are no assemblies left to look at: one executable holds what the program uses.
 var directory = AppContext.BaseDirectory;
 var shipped = Directory.GetFiles(directory, "*.dll").Select(Path.GetFileNameWithoutExtension).ToArray();
 foreach (var name in requiredAssemblies)
@@ -62,20 +71,20 @@ foreach (var assembly in loaded)
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
         throw new InvalidOperationException($"Assembly loaded outside the consumer: {assembly.FullName}");
 checks.Add("package assembly isolation");
-
-Console.WriteLine("J02\t" + JsonSerializer.Serialize(new
+result["checks"] = Names(checks);
+result["requiredAssemblies"] = Names(requiredAssemblies);
+result["shippedAssemblies"] = Names(shipped.Order());
+result["loadedAssemblies"] = new JsonArray([.. loaded.Select(a => new JsonObject
 {
-    provider = string.Join("+", providers.Select(p => p.Name)),
-    checks,
-    requiredAssemblies,
-    shippedAssemblies = shipped.Order(),
-    loadedAssemblies = loaded.Select(a => new
-    {
-        name = a.GetName().Name,
-        version = a.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
-        file = Path.GetFileName(a.Location)
-    })
-}));
+    ["name"] = a.GetName().Name,
+    ["version"] = a.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+    ["file"] = Path.GetFileName(a.Location),
+})]);
+#endif
+
+Console.WriteLine("J02\t" + result.ToJsonString());
+
+static JsonArray Names(IEnumerable<string?> names) => new([.. names.Select(name => (JsonNode?)name)]);
 
 void Exercise(IJsEngineProvider provider)
 {
@@ -107,10 +116,20 @@ void Exercise(IJsEngineProvider provider)
     }
 #endif
 
-    // I13: a module graph and an import() through the package alone, for a provider that declares them.
 #if CONSUMER_VM || CONSUMER_BOTH
-    if (provider is VmEngineProvider)
+    if (provider is VmEngineProvider vm)
     {
+        // What it takes to run machine code comes with the package, and works where the consumer itself
+        // was compiled ahead of time.
+        Require(vm.Execution == VmExecution.MachineCode && VmEngineProvider.CanRunMachineCode, $"{name}: machine code");
+        var summed = realm.EvaluateClassicScript(
+            "var sum = 0; for (let i = 0; i < 1000000; i++) sum = (sum + i * 3) % 1000003; sum", "consumer:loop").AsNumber;
+        using var interpreted = new VmEngineProvider(VmExecution.Interpreted).CreateRealm(JsRealmOptions.Default);
+        Require(summed == interpreted.EvaluateClassicScript(
+            "var sum = 0; for (let i = 0; i < 1000000; i++) sum = (sum + i * 3) % 1000003; sum", "consumer:loop").AsNumber,
+            $"{name}: interpreted, the same answer");
+
+        // I13: a module graph and an import() through the package alone, for a provider that declares them.
         var host = new MemoryModules
         {
             ["mem:/main"] = "import { x } from 'dep'; export const sum = x + 2; export const late = import('late');",

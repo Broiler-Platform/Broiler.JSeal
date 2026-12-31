@@ -49,7 +49,7 @@ realms must reject queued work. The expected assembly floor is explicit in `Prog
 | Consumer | Required assemblies (in addition to `Broiler.JSeal`) |
 |---|---|
 | BroilerJs | `Broiler.JSeal.BroilerJs`, `Broiler.JavaScript.Runtime`, `BuiltIns`, `Globals`, `Modules`, `Storage` |
-| Vm | `Broiler.JSeal.Vm`, `Broiler.VM.Runtime`, `Broiler.VM.Profile.JavaScript`, `Broiler.VM.Profile.JavaScript.Compiler`, `Broiler.VM.Profile.JavaScript.Intl` |
+| Vm | `Broiler.JSeal.Vm`, `Broiler.VM.Runtime`, `Broiler.VM.Ubc`, `Broiler.VM.Profile.JavaScript`, its `.Compiler` and `.Intl`, `Broiler.VM.Profile.MachineCode`, `Broiler.VM.Emitter.Bytecode`, `Broiler.VM.Emitter.X86` |
 
 J03 adds ordinary, zero-argument and strict function `arguments` checks for both providers. The JS
 consumer also evaluates `(function(x){ return eval('arguments[0] + x'); })(7)` and requires 14;
@@ -57,7 +57,14 @@ VM function-scope direct eval remains V13-V15's separate work. These run through
 PackageReference, with no engine-specific preload. The JS consumer verifies that installing Modules
 does not enable `Modules` or `DynamicImport` capabilities without the existing host opt-in.
 The VM consumer loads, links and evaluates a module graph with an `import()` in it from an in-memory
-host, through the packaged contracts alone (I13). Both providers run several operations in one turn.
+host, through the packaged contracts alone (I13). It must run machine code, and give the same answer
+interpreted. Both providers run several operations in one turn.
+
+**The VM consumer is also published with Native AOT** and run, as a browser on Broiler.VM is. It is the same
+program over the same packages from the same isolated feed; only the ahead-of-time compiler comes from
+nuget.org, and the platform's linker must be installed (`clang` on Linux, the C++ build tools on Windows).
+The output must be one executable with no managed assembly beside it, so the assembly checks do not apply;
+every other check does.
 
 The report records the full shipped and loaded sets, assembly versions/hashes, resolved package
 identities/hashes, source revision/working-tree state, harness input hashes and command outputs.

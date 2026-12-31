@@ -58,7 +58,7 @@ public partial class JsealConformanceTests
                 var observed = (strict, member, failure.SourceLabel, failure.SourceLine, failure.SourceColumn);
 
                 Assert.Equal(
-                    (strict, member, label, (int?)line, engine == "broiler-vm" ? column : (int?)null),
+                    (strict, member, label, (int?)line, IsVm(engine) ? column : (int?)null),
                     observed);
                 Assert.Equal("SyntaxError", realm.GetProperty(failure.Thrown, "name").AsString);
             }
@@ -105,11 +105,11 @@ public partial class JsealConformanceTests
             foreach (var (source, line, jsCountsIt, vmCountsIt) in cases)
             {
                 var failure = Assert.Throws<JsEngineException>(() => realm.EvaluateHostScript(source, "test:lines"));
-                var counted = engine == "broiler-vm" ? vmCountsIt : jsCountsIt;
+                var counted = IsVm(engine) ? vmCountsIt : jsCountsIt;
                 var expected = counted ? line : (int?)null;
 
                 Assert.Equal((strict, source, expected), (strict, source, failure.SourceLine));
-                Assert.Equal((strict, source, engine == "broiler-vm" && counted),
+                Assert.Equal((strict, source, IsVm(engine) && counted),
                     (strict, source, failure.SourceColumn is not null));
                 Assert.Equal("SyntaxError", realm.GetProperty(failure.Thrown, "name").AsString);
             }
@@ -238,7 +238,7 @@ public partial class JsealConformanceTests
 
             Assert.Equal("test:stack", failure.SourceLabel);
 
-            if (engine == "broiler-vm")
+            if (IsVm(engine))
             {
                 Assert.Contains("test:stack:3:", stack.AsString);
                 Assert.Null(failure.ScriptStackTrace);

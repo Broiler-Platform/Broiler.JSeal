@@ -3,9 +3,6 @@ using System.Collections.Immutable;
 using Broiler.VM;
 using Broiler.VM.Abstractions;
 using Broiler.VM.Profile.JavaScript;
-using Broiler.VM.Profile.JavaScript.Compiler;
-using Broiler.VM.Profile.JavaScript.Format;
-using Broiler.VM.Profile.JavaScript.Intl;
 
 namespace Broiler.JSeal.Vm;
 
@@ -17,15 +14,6 @@ internal sealed class VmSession : IDisposable
 {
     /// <summary>The caller identity this provider verifies its artifacts under.</summary>
     private const string Caller = "broiler-jseal-vm://realm";
-
-    /// <summary>The smallest legal program, compiled once for the process.</summary>
-    /// <remarks>
-    /// THE REALM NEEDS AN INSTANCE AND AN INSTANCE NEEDS AN ARTIFACT, so this makes one. Nothing in it
-    /// runs: what matters is that instantiating it is the moment the profile builds a realm and hands
-    /// it over. So nothing about it depends on a realm's options, forced strictness included, which is
-    /// an argument of each evaluation, and verification only reads it.
-    /// </remarks>
-    private static readonly Lazy<byte[]> Bootstrap = new(CompileBootstrap);
 
     private static readonly ImmutableArray<VmCeilingSpec> Ceilings = DefaultCeilings();
 
@@ -44,9 +32,8 @@ internal sealed class VmSession : IDisposable
     /// </summary>
     internal static VmSession Open(VmHostBridge bridge, VmSourceProvider sources)
     {
-        // Every optional surface of the profile's. Intl and Temporal need the locale data handed over.
         var catalog = VmCatalog.CreateBuilder()
-            .Add(JavaScriptProfile.DescriptorComposing(new JsComposition { HostSurface = bridge, IntlData = JsCldrData.Instance }))
+            .Add(sources.Form.Profile(bridge))
             .Build();
 
         var created = VmRuntime.Create(catalog, Options(sources));
@@ -61,7 +48,7 @@ internal sealed class VmSession : IDisposable
 
         try
         {
-            session.Instantiate(bridge);
+            session.Instantiate(bridge, sources.Form);
             return session;
         }
         catch
@@ -71,16 +58,10 @@ internal sealed class VmSession : IDisposable
         }
     }
 
-    private void Instantiate(VmHostBridge bridge)
+    private void Instantiate(VmHostBridge bridge, VmForm form)
     {
-        var descriptor = new VmArtifactDescriptor(
-            JavaScriptProfile.Id,
-            JsFormat.FormatVersion,
-            JavaScriptProfile.WideManifest,
-            default,
-            VmCallerIdentity.FromCanonicalIdentity(Caller));
-
-        var verified = _runtime.Verify(in descriptor, Bootstrap.Value, CancellationToken.None);
+        var descriptor = VmForm.Artifact(Caller);
+        var verified = _runtime.Verify(in descriptor, form.Bootstrap, CancellationToken.None);
 
         if (!verified.TryGetArtifact(out _artifact))
         {
@@ -110,18 +91,6 @@ internal sealed class VmSession : IDisposable
         _instance?.Dispose();
         _artifact?.Dispose();
         _runtime.Dispose();
-    }
-
-    private static byte[] CompileBootstrap()
-    {
-        var compiled = JsCompiler.Compile(
-            [new JsScriptUnit("bootstrap", string.Empty, SliceParseOptions.Script, false, Caller)],
-            [],
-            new JsCompileRequest());
-
-        return compiled is { Succeeded: true, Artifact: { } artifact }
-            ? artifact
-            : throw new JsEngineException("the Broiler.VM front end refused an empty program");
     }
 
     private static ImmutableArray<VmCeilingSpec> DefaultCeilings()

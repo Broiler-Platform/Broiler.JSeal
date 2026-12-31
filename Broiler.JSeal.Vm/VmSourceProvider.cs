@@ -33,19 +33,27 @@ namespace Broiler.JSeal.Vm;
 /// </remarks>
 internal sealed class VmSourceProvider : IVmArtifactProvider
 {
+    /// <summary>What this provider presents its answers as.</summary>
+    private static readonly VmArtifactDescriptor Answered = VmForm.Artifact("broiler-jseal-vm://source-provider");
+
     private readonly bool _allowGuestEval;
     private readonly VmScriptCache _scripts;
     private VmRealm.SourceKind? _awaited;
     private SliceSourceDiagnostic? _requestedFailure;
     private ModulePermit? _pendingModule;
 
+    /// <param name="form">The form the realm's programs are in.</param>
     /// <param name="allowGuestEval">Whether a guest's own requests are answered.</param>
     /// <param name="scripts">What host script compiles to, shared with the other realms.</param>
-    internal VmSourceProvider(bool allowGuestEval, VmScriptCache scripts)
+    internal VmSourceProvider(VmForm form, bool allowGuestEval, VmScriptCache scripts)
     {
+        Form = form;
         _allowGuestEval = allowGuestEval;
         _scripts = scripts;
     }
+
+    /// <summary>The form the realm's programs are in, which the module map puts its graphs into as well.</summary>
+    internal VmForm Form { get; }
 
     /// <inheritdoc />
     public VmCapabilityId CapabilityId => JavaScriptProfile.SourceProviderCapability.CapabilityId;
@@ -116,24 +124,18 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
             return VmArtifactProviderAnswer.Refused(VmReason.SemanticValidationFailed);
         }
 
+        if (!Form.TryPut(compiled.Artifact, out var program, out _))
+            return VmArtifactProviderAnswer.Refused(VmReason.SemanticValidationFailed);
+
         if (shared is { } key)
-            _scripts.Keep(key, compiled.Artifact);
+            _scripts.Keep(key, program);
 
-        return Provided(compiled.Artifact);
+        return Provided(program);
     }
 
-    /// <summary>An answer carrying <paramref name="artifact"/> under this provider's identity.</summary>
-    private static VmArtifactProviderAnswer Provided(byte[] artifact)
-    {
-        var descriptor = new VmArtifactDescriptor(
-            JavaScriptProfile.Id,
-            JsFormat.FormatVersion,
-            JavaScriptProfile.WideManifest,
-            default,
-            VmCallerIdentity.FromCanonicalIdentity("broiler-jseal-vm://source-provider"));
-
-        return VmArtifactProviderAnswer.Provided(in descriptor, artifact);
-    }
+    /// <summary>An answer carrying <paramref name="program"/> under this provider's identity.</summary>
+    private static VmArtifactProviderAnswer Provided(byte[] program) =>
+        VmArtifactProviderAnswer.Provided(in Answered, program);
 
     /// <summary>
     /// The referrer a host or classic script's <c>import()</c> carries: its label behind a prefix

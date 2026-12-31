@@ -5,14 +5,20 @@
     <RootNamespace>Broiler.JSeal.Vm</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- A browser on this engine is published with Native AOT; the analyzers hold the provider to it. -->
+    <IsAotCompatible>true</IsAotCompatible>
     <Description>A JSEAL provider backed by the Broiler.VM JavaScript profile's in-realm host surface.</Description>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Broiler.VM.Emitter.Bytecode" />
+    <PackageReference Include="Broiler.VM.Emitter.X86" />
     <PackageReference Include="Broiler.VM.Profile.JavaScript" />
     <PackageReference Include="Broiler.VM.Profile.JavaScript.Compiler" />
     <PackageReference Include="Broiler.VM.Profile.JavaScript.Intl" />
+    <PackageReference Include="Broiler.VM.Profile.MachineCode" />
     <PackageReference Include="Broiler.VM.Runtime" />
+    <PackageReference Include="Broiler.VM.Ubc" />
   </ItemGroup>
 
   <ItemGroup>

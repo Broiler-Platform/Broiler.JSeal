@@ -529,7 +529,7 @@ public partial class JsealConformanceTests
     }
 
 #if BROILER_VM_JS
-    /// <summary>VM configurations must discover and exercise both real providers, by name.</summary>
+    /// <summary>VM configurations must discover and exercise both real providers, the VM's both ways, by name.</summary>
     /// <remarks>
     /// Jseal/VmProviderRegistration.cs registers both providers from a module initializer. This check
     /// detects a missing conditional reference or registration that would silently omit VM theories,
@@ -540,29 +540,29 @@ public partial class JsealConformanceTests
     public void AVmBuildHasBothProvidersRegistered()
     {
         Assert.Equal(
-            new[] { "broiler-js", "broiler-vm" },
+            new[] { "broiler-js", "broiler-vm", "broiler-vm-interpreted" },
             JsEngineRegistry.All.Select(provider => provider.Name).Order(StringComparer.Ordinal).ToArray());
 
-        Assert.Contains(Engines, row => (string)row[0] == "broiler-js");
-        Assert.Contains(Engines, row => (string)row[0] == "broiler-vm");
+        Assert.Equal(JsEngineRegistry.All.Count, Engines.Count());
 
         // Both run the Document bundle's witnesses...
         foreach (var capability in SingleCapabilities().Where(capability => JsCapabilities.Document.HasFlag(capability)))
         {
-            Assert.Contains(EnginesDeclaring(WitnessRequirement(capability)), row => (string)row[0] == "broiler-js");
-            Assert.Contains(EnginesDeclaring(WitnessRequirement(capability)), row => (string)row[0] == "broiler-vm");
+            Assert.Equal(JsEngineRegistry.All.Count, EnginesDeclaring(WitnessRequirement(capability)).Count());
         }
 
         // ...and they part only at modules, which Broiler.VM witnesses and Broiler.JS refuses.
         foreach (var capability in new[] { JsCapabilities.Modules, JsCapabilities.DynamicImport })
         {
-            Assert.Equal(["broiler-vm"], EnginesDeclaring(WitnessRequirement(capability)).Select(row => (string)row[0]));
+            Assert.Equal(
+                ["broiler-vm", "broiler-vm-interpreted"],
+                EnginesDeclaring(WitnessRequirement(capability)).Select(row => (string)row[0]).Order(StringComparer.Ordinal));
             Assert.Contains(
                 UndeclaredCapabilities,
                 row => (string)row[0] == "broiler-js" && (JsCapabilities)row[1] == capability);
         }
 
-        Assert.DoesNotContain(UndeclaredCapabilities, row => (string)row[0] == "broiler-vm");
+        Assert.DoesNotContain(UndeclaredCapabilities, row => IsVm((string)row[0]));
     }
 #else
     /// <summary>A Release build registers Broiler.JS alone, so no VM row can be mistaken for coverage.</summary>

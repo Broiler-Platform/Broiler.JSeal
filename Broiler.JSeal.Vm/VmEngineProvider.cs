@@ -13,12 +13,58 @@ namespace Broiler.JSeal.Vm;
 /// </remarks>
 public sealed class VmEngineProvider : IJsEngineProvider
 {
-    /// <inheritdoc />
-    public string Name => "broiler-vm";
+    private readonly VmForm? _asked;
+
+    /// <summary>
+    /// A provider whose realms run as machine code where this process can run it, and interpreted where it
+    /// cannot. <see cref="Execution"/> says which.
+    /// </summary>
+    /// <remarks>
+    /// Interpreting takes two to ten times as long and gives the same answers. A host that would rather not
+    /// start than interpret asks for <see cref="VmExecution.MachineCode"/> by name.
+    /// </remarks>
+    public VmEngineProvider()
+    {
+    }
+
+    /// <summary>A provider whose realms run their programs in one way and in no other.</summary>
+    /// <exception cref="PlatformNotSupportedException">
+    /// Machine code was asked for, and this process cannot run it; see <see cref="CanRunMachineCode"/>.
+    /// </exception>
+    public VmEngineProvider(VmExecution execution)
+    {
+        _asked = execution switch
+        {
+            VmExecution.Interpreted => VmForm.Interpreted,
+            VmExecution.MachineCode => VmForm.MachineCode ?? throw new PlatformNotSupportedException(
+                "This process cannot run machine code Broiler.VM writes: there is none for its processor, or the system " +
+                "does not let it make memory it has written executable."),
+            _ => throw new ArgumentOutOfRangeException(nameof(execution)),
+        };
+    }
+
+    /// <summary>A provider over one form of the test's own.</summary>
+    internal VmEngineProvider(VmForm form) => _asked = form;
+
+    // Found out when first needed, and not when the module initializer makes the registered instance.
+    private VmForm Form => _asked ?? VmForm.MachineCode ?? VmForm.Interpreted;
+
+    /// <summary>
+    /// Whether this process can run machine code the VM writes: its processor is one the VM writes code for,
+    /// and the system lets the process make memory it has written executable.
+    /// </summary>
+    public static bool CanRunMachineCode => VmForm.MachineCode is not null;
+
+    /// <summary>How this provider's realms run their programs.</summary>
+    public VmExecution Execution => Form.Native is null ? VmExecution.Interpreted : VmExecution.MachineCode;
 
     /// <inheritdoc />
-    public string Description =>
-        "The Broiler.VM JavaScript profile, bound through its in-realm host surface.";
+    public string Name { get; internal init; } = "broiler-vm";
+
+    /// <inheritdoc />
+    public string Description => Form.Native is { } native
+        ? $"The Broiler.VM JavaScript profile, run as machine code ({native})."
+        : "The Broiler.VM JavaScript profile, interpreted.";
 
     /// <summary>The capabilities available before realm-specific narrowing.</summary>
     /// <remarks>
@@ -50,8 +96,8 @@ public sealed class VmEngineProvider : IJsEngineProvider
         JsCapabilities.DynamicImport |
         JsCapabilities.WorkerRealms;
 
-    /// <summary>The programs of host scripts this provider's realms keep and share.</summary>
-    internal VmScriptCache Scripts { get; init; } = VmScriptCache.Shared;
+    /// <summary>The programs of host scripts this provider's realms keep and share, when not the form's.</summary>
+    internal VmScriptCache? Scripts { get; init; }
 
     /// <inheritdoc />
     public IJsRealm CreateRealm(JsRealmOptions options)
@@ -59,7 +105,8 @@ public sealed class VmEngineProvider : IJsEngineProvider
         ArgumentNullException.ThrowIfNull(options);
 
         var bridge = new VmHostBridge();
-        var sources = new VmSourceProvider(options.AllowGuestEval, Scripts);
+        var form = Form;
+        var sources = new VmSourceProvider(form, options.AllowGuestEval, Scripts ?? form.Scripts);
         var session = VmSession.Open(bridge, sources);
 
         var capabilities = options.AllowGuestEval

@@ -731,7 +731,9 @@ internal sealed class VmModuleMap : IJsModuleMap
                 $"the graph rooted at '{rootKey}' did not compile: {compiled.Diagnostics.FirstOrDefault()}");
         }
 
-        return compiled.Artifact;
+        return _realm.Sources.Form.TryPut(compiled.Artifact, out var program, out var refusal)
+            ? program
+            : throw new JsEngineException($"the graph rooted at '{rootKey}' cannot be put into the form the realm runs: {refusal}");
     }
 
     /// <summary>The profile's resolver question, answered from the resolutions the host gave.</summary>

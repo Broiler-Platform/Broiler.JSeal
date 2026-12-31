@@ -143,7 +143,7 @@ public partial class JsealConformanceTests
         var expected = engine switch
         {
             "broiler-js" => "threw:TypeError:ShadowRealm.prototype.importValue is not implemented",
-            "broiler-vm" => "rejected:TypeError:'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",
+            _ when IsVm(engine) => "rejected:TypeError:'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",
             _ => "absent",
         };
         Assert.Equal((engine, expected), (engine, outcome));

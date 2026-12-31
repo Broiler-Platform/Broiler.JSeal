@@ -247,9 +247,9 @@ which realm minted a handle. Broiler.VM refuses such foreign handles at the cros
 
 ### Compiled host script
 
-The VM provider compiles a host script once per process. The program is kept under a hash of the whole
-request - the text, its label and whether it is forced strict - and later realms run it without
-compiling. At most 16 MiB of programs are kept; the least recently used make room. Classic scripts,
+The VM provider compiles a host script once per process and [form](#how-a-vm-realm-runs-its-programs).
+The program is kept under a hash of the whole request - the text, its label and whether it is forced
+strict - and later realms run it without compiling. At most 16 MiB of programs are kept; the least recently used make room. Classic scripts,
 dynamic source and everything a guest compiles are never kept and never looked up: how long a script
 takes to load is measurable, and a store shared by every document would tell a page what had been loaded
 before it. For the same reason a host must not put a page's data into the text of a host script; it
@@ -432,6 +432,44 @@ for callbacks and opens a host turn for external calls. Promises, buffer reads a
 the profile's host surface and reach no global a page can replace; an indexed setter goes through
 `Proxy` and `Reflect.set`, both captured when the realm was created. These mechanisms
 do not expand the threading contract or provide unhandled-rejection reporting.
+
+### How a VM realm runs its programs
+
+Every program of a VM realm is universal bytecode, translated from what the front end compiles, and runs in
+one of two ways (`VmExecution`):
+
+- **Machine code.** The VM's verifier writes code for the processor from the bytecode it has just checked,
+  onto a page that becomes executable only once it can no longer be written. No machine code is ever taken
+  from a file, a page or a cache.
+- **Interpreted.** A loop reads the bytecode.
+
+```csharp
+var provider = new VmEngineProvider();                             // machine code if it can, else interpreted
+var strictly = new VmEngineProvider(VmExecution.MachineCode);      // or PlatformNotSupportedException
+if (provider.Execution is VmExecution.Interpreted) { /* tell the user it will be slow */ }
+```
+
+The registered provider runs machine code where `VmEngineProvider.CanRunMachineCode`: on x86-64 and ARM64,
+on Windows and Linux, in a process the system lets make memory it has written executable. A hardened system
+or a sandbox may refuse that, and Native AOT leaves no other engine to turn to, so the provider interprets
+there rather than fail; `Execution` and `Description` say which it is, and a host that would rather stop asks
+for machine code by name. Both ways give the same answers: the conformance suite runs every shared case both
+ways, as `broiler-vm` and `broiler-vm-interpreted`, and
+[VmExecutionTests](../Broiler.JSeal.Tests/VmExecutionTests.cs) counts what executed the instructions of every
+kind of program - scripts, eval, `Function`, jobs, modules and imports.
+
+Measured on x86-64 Linux, milliseconds, best of four:
+
+| | Profile's own container (before) | Interpreted | Machine code |
+| --- | --- | --- | --- |
+| `fib(25)` | 204 | 96 | 11 |
+| 300,000 objects with a method call each | 717 | 270 | 64 |
+| Loading 137 KB of script for the first time | 125 | 188 | 270 |
+
+Loading costs more than it did, because the program is translated and its code written as well.
+
+Both the contracts and this provider are marked compatible with Native AOT, and the package check publishes
+its VM consumer that way: one executable that still writes and runs machine code.
 
 ## Registration and selection
 

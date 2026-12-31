@@ -111,7 +111,7 @@ public class VmScriptCacheTests
 
     private static string InANewRealm(VmScriptCache kept, Func<IJsRealm, JsValue> evaluate, JsRealmOptions? options = null)
     {
-        using var realm = new VmEngineProvider { Scripts = kept }.CreateRealm(options ?? JsRealmOptions.Default);
+        using var realm = new VmEngineProvider(VmForm.Interpreted) { Scripts = kept }.CreateRealm(options ?? JsRealmOptions.Default);
         return realm.ToJsString(evaluate(realm));
     }
 
@@ -119,7 +119,11 @@ public class VmScriptCacheTests
     private static VmScriptCache.Key Request(string text) =>
         VmScriptCache.KeyOf(JsFormat.ScriptRequest(JsFormat.ScriptRequestFlags.None, Label, text));
 
-    private static byte[] Program(string text) =>
-        JsCompiler.Compile([new JsScriptUnit("main", text, SliceParseOptions.Script)]).Artifact!;
+    private static byte[] Program(string text)
+    {
+        var compiled = JsCompiler.Compile([new JsScriptUnit("main", text, SliceParseOptions.Script)]).Artifact!;
+        Assert.True(VmForm.Interpreted.TryPut(compiled, out var program, out var refusal), refusal);
+        return program;
+    }
 }
 #endif

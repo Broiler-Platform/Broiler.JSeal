@@ -7,8 +7,9 @@ namespace Broiler.JSeal.Vm;
 /// <remarks>
 /// <para>
 /// A host installs the same script of its own in every document's realm, and compiling it takes longer
-/// than running it. A program is bytes that a realm verifies, runs and never writes to, and it depends on
-/// nothing but the request that asked for it: the text, its name and whether it is forced strict.
+/// than running it. A program is bytes that a realm verifies, runs and never writes to, and in one form
+/// (<see cref="VmForm"/>, which keeps one of these) it depends on nothing but the request that asked for it:
+/// the text, its name and whether it is forced strict.
 /// </para>
 /// <para>
 /// <b>A page's scripts are not kept.</b> Every realm of the process shares this, and a page can measure how
@@ -23,9 +24,6 @@ namespace Broiler.JSeal.Vm;
 /// <param name="capacity">How many bytes of programs are kept.</param>
 internal sealed class VmScriptCache(long capacity)
 {
-    /// <summary>What the process's realms share.</summary>
-    internal static VmScriptCache Shared { get; } = new(16 * 1024 * 1024);
-
     private readonly Lock _gate = new();
     private readonly Dictionary<Key, LinkedListNode<(Key Key, byte[] Program)>> _programs = [];
     private readonly LinkedList<(Key Key, byte[] Program)> _byUse = new();
