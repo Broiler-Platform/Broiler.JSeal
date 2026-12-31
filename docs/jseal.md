@@ -254,8 +254,11 @@ dynamic source and everything a guest compiles are never kept and never looked u
 takes to load is measurable, and a store shared by every document would tell a page what had been loaded
 before it. For the same reason a host must not put a page's data into the text of a host script; it
 passes the data as values. The
-[cache tests](../Broiler.JSeal.Tests/VmScriptCacheTests.cs) pin this. HtmlBridge's eight script files
-(137 KB) took 165 to 218 ms to evaluate in each new realm and take 23 to 46 ms from the second realm on.
+[cache tests](../Broiler.JSeal.Tests/VmScriptCacheTests.cs) pin this.
+
+HtmlBridge evaluates eight script files of its own (137 KB) in every document's realm. As machine code that
+takes about 450 ms in the first realm and 110 to 150 ms in each later one, since the code is written afresh
+for every realm; interpreted, 250 ms and then 40 to 100 ms. Broiler.JS takes 600 to 1,000 ms in every realm.
 
 ### Source identity
 

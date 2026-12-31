@@ -12,7 +12,7 @@ document or execution realm is a runtime registration rather than a compile-time
 |---|---|
 | `Broiler.JSeal` | **The contracts.** Zero `ProjectReference` and zero `PackageReference`. Defines `IJsRealm`, `JsValue`, `JsCall`, `JsCapabilities`, and `JsEngineRegistry`. |
 | `Broiler.JSeal.BroilerJs` | The JSEAL provider over [Broiler.JS](https://github.com/Broiler-Platform/Broiler.JS) (`Broiler.JavaScript`). |
-| `Broiler.JSeal.Vm` | The JSEAL provider over the [Broiler.VM](https://github.com/Broiler-Platform/Broiler.VM) JavaScript profile's in-realm host surface. |
+| `Broiler.JSeal.Vm` | The JSEAL provider over the [Broiler.VM](https://github.com/Broiler-Platform/Broiler.VM) JavaScript profile's in-realm host surface. It runs realms as x86-64 or ARM64 machine code, or interpreted where a process may run none, and works in a Native AOT application. |
 | `Broiler.JSeal.Tests` | The conformance and registry test suite. Data-driven theories verifying provider behavior across all registered engines. |
 
 ## Layering
@@ -80,7 +80,7 @@ dotnet test Broiler.JSeal.slnx -c Release
 # Build all libraries; Release-VM tests reference both providers
 dotnet build Broiler.JSeal.slnx -c Release-VM
 
-# Run tests under Release-VM (exercises both engines in the conformance suite)
+# Run tests under Release-VM (exercises both engines in the conformance suite, Broiler.VM both ways)
 dotnet test Broiler.JSeal.slnx -c Release-VM
 
 # Pack and test each provider as a standalone NuGet consumer (PowerShell 7+)
@@ -88,8 +88,9 @@ pwsh -NoProfile -File eng/test-package-consumer.ps1
 ```
 
 The [package-consumer check](eng/package-consumer/README.md) restores from an isolated local feed
-into fresh caches and runs outside the source tree, for each provider alone and both together, and
-gates engine package versions (Node.js 24 required). CI includes it on Windows and Linux. With
+into fresh caches and runs outside the source tree, for each provider alone and both together, publishes
+the Broiler.VM consumer with Native AOT as well (which needs the platform's C++ linker), and gates engine
+package versions (Node.js 24 required). CI includes it on Windows and Linux. With
 `-CandidateFeed <dir> -CandidateVersion Broiler.VM=<version>` it evaluates a candidate upstream set
 without changing the pins or publishing anything.
 

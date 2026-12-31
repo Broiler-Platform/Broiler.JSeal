@@ -17,7 +17,7 @@ All packages are versioned in lockstep and target `net10.0`.
 |---|---|
 | `Broiler.JSeal` | The contracts: `IJsRealm`, `JsValue`, `JsCall`, `JsCapabilities` and `JsEngineRegistry`. It references no engine and no other package. |
 | `Broiler.JSeal.BroilerJs` | The provider over [Broiler.JS](https://github.com/Broiler-Platform/Broiler.JS) (`Broiler.JavaScript.*`), registered as `broiler-js`. |
-| `Broiler.JSeal.Vm` | The provider over the [Broiler.VM](https://github.com/Broiler-Platform/Broiler.VM) JavaScript profile, registered as `broiler-vm`. |
+| `Broiler.JSeal.Vm` | The provider over the [Broiler.VM](https://github.com/Broiler-Platform/Broiler.VM) JavaScript profile, registered as `broiler-vm`. It runs realms as machine code (x86-64, ARM64) where the process may, and interpreted elsewhere, in a Native AOT application too. |
 
 A host references `Broiler.JSeal` for the contracts, plus the provider or providers it wants to
 offer. Both providers can be loaded in one process.
