@@ -381,8 +381,9 @@ A host that must give pages HTML's exact answers on Broiler.JS checks these valu
 calling `Clone`. The Broiler.JS rows are an upstream clone fix taken through a pin update.
 
 The [VM provider](../Broiler.JSeal.Vm/VmEngineProvider.cs) owns one runtime, verified bootstrap artifact
-and instance per realm. It reuses the active execution step for callbacks and opens a host turn for
-external calls. Promises, buffer reads and writes, and deletions on an exotic object are operations of
+and instance per realm. It takes what the profile installs for its command line and for test262
+(`print`, `read` and `$262`) off the global before any script runs. It reuses the active execution step
+for callbacks and opens a host turn for external calls. Promises, buffer reads and writes, and deletions on an exotic object are operations of
 the profile's host surface and reach no global a page can replace; an indexed setter goes through
 `Proxy` and `Reflect.set`, both captured when the realm was created. Clone refuses
 StructuredClone, Detach and Adopt refuse WorkerRealms, and ClassifyTransferable returns
