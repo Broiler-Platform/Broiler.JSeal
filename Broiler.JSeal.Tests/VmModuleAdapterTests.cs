@@ -141,6 +141,52 @@ public class VmModuleAdapterTests
     }
 
     /// <summary>
+    /// A graph is one artifact, whose format holds 65,535 constants, so two modules that each compile can be
+    /// too much together. The host's load fails to link and a guest's import rejects; neither is left waiting.
+    /// </summary>
+    [Fact]
+    public async Task AGraphThatCompilesOnlyInPartsFailsBothWaysToReachIt()
+    {
+        static string Strings(string prefix) =>
+            "export const all = [" + string.Join(",", Enumerable.Range(0, 33_000).Select(n => $"'{prefix}{n}'")) + "];";
+
+        var host = new Host { ["mem:/a"] = Strings("a"), ["mem:/main"] = "import './a';" + Strings("b") };
+        using var realm = ModuleRealm(out var map, host);
+        realm.EvaluateHostScript(
+            "globalThis.outcome = 'pending'; import('./main').then(() => { outcome = 'loaded'; }, e => { outcome = e.name; });",
+            "test:too-many-constants");
+        host.RunUntilIdle(realm);
+        Assert.Equal("SyntaxError", realm.GetProperty(realm.Global, "outcome").AsString);
+
+        var failure = await Assert.ThrowsAsync<JsModuleException>(() => host.Load(realm, map, "./main"));
+        Assert.Equal(JsModulePhase.Link, failure.Phase);
+        Assert.Contains("65,535", failure.Message);
+
+        // Alone, the other module is as good as ever.
+        Assert.Equal(JsModuleStatus.Linked, (await host.Load(realm, map, "./a")).Status);
+    }
+
+    /// <summary>
+    /// A realm whose instance has ended answers nothing any more, and its map can still be disposed: what
+    /// waited in the realm has nobody left to wait for it.
+    /// </summary>
+    [Fact]
+    public async Task TheMapOfARealmThatHasEndedCanBeDisposed()
+    {
+        var host = new Host { ["mem:/main"] = "await new Promise(() => {});", ["mem:/other"] = "export {};" };
+        using var realm = ModuleRealm(out var map, host);
+        var main = await host.Load(realm, map, "./main");
+        main.Evaluate();
+        realm.EvaluateHostScript("import('./other');", "test:ended");
+
+        Assert.ThrowsAny<Exception>(() => realm.EvaluateHostScript("for (;;);", "test:ended"));
+        Assert.ThrowsAny<Exception>(() => realm.EvaluateHostScript("1", "test:ended"));
+
+        map.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => main.Status);
+    }
+
+    /// <summary>
     /// A finished load leaves nothing of the map on the token its caller passed, which may be a token that
     /// outlives the realm.
     /// </summary>

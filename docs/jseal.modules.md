@@ -251,6 +251,7 @@ features.
    drain, a module whose evaluation has started but not settled may report `Evaluating` or
    `EvaluatingAsync` (the Broiler.JS adapter reports `Evaluating` for a module that is not
    awaiting); the contract fixes only that neither reports `Evaluated` before its promise fulfils.
+   Asking for the promise of a module that finished as part of another graph leaves its status alone.
 6. **Namespace.** `GetNamespace` requires `Linked` or later. It returns the engine's namespace
    exotic object, which has sorted keys, `@@toStringTag` set to `"Module"`, and no extensibility,
    and reads live bindings. `import()`, static namespace imports and every host call all see the
@@ -307,6 +308,9 @@ features.
     - Disposing the map cancels outstanding loads. Pending dynamic-import promises and pending
       `Evaluate` promises reject with `TypeError` through the job queue, and every later `import()`
       rejects the same way. Pending host `LoadAsync` calls fault with `ObjectDisposedException`.
+      An `import()` is pending in this sense until its graph is linked. From then on its module runs
+      in the realm, and the import settles as that evaluation does. A specifier the calling module
+      also imports statically is answered from that module's own requests, with or without a map.
     - Disposing the realm disposes its map. It runs no queued work and settles nothing, which
       matches the existing rule for retained promise settlers.
     - Tasks the provider has already handed to `QueueRealmTask` do nothing if they run after
@@ -662,6 +666,11 @@ that implements `IJsHostModuleLoader`; a realm from the registered provider has 
   captured at realm creation. A realm with no intrinsic `then` refuses to evaluate rather than leave
   a graph `EvaluatingAsync` for good.
 - **An import attribute** is a `Resolve`-phase `UnsupportedAttributes` failure naming the specifier.
+- **`Evaluate` answers a promise of the map's**, settled from the realm's own evaluation promise, so that
+  disposing the map can reject it (rule 13).
+- **A graph is one artifact**, and the pinned format holds 65,535 distinct constants (numbers, strings,
+  BigInts and names together). A larger graph fails in the `Link` phase, and an `import()` of it rejects
+  with a `SyntaxError`, though each of its modules may compile alone.
 
 **Dynamic import (I12).** The profile offers every `import()` it cannot answer from the calling
 module's static requests to the map, with the referrer the calling code was compiled with: a

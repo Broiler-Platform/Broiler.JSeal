@@ -78,6 +78,8 @@ public partial class JsealConformanceTests
             [("broiler-js", nameof(DynamicImportIsNotGuestEvaluation))] = new(ImportCallRefused, typeof(JsModuleException)),
             [("broiler-js", nameof(DisposingTheRealmAbandonsADeferredImport))] = new(ImportCallRefused, typeof(JsModuleException)),
             [("broiler-js", nameof(DisposingTheMapRejectsADeferredImport))] = new(ImportCallRefused, typeof(JsModuleException)),
+            [("broiler-js", nameof(AGuestImportMeetsThatRefusalAsATypeError))] = new(ImportCallRefused, typeof(JsModuleException)),
+            [("broiler-js", nameof(DisposingTheMapRejectsAnImportWhoseFailureWasNotDeliveredYet))] = new(ImportCallRefused, typeof(JsModuleException)),
             [("broiler-js", nameof(AnImporterRunsAfterItsDependencysTopLevelAwait))] = new(
                 "Broiler.JS 0.1.0-preview.3 starts a host-requested evaluation one job after the request (its ImportAsync " +
                 "awaits a job before it links), so a dependency is still Linked when Evaluate returns; the engine exposes no " +
@@ -141,6 +143,12 @@ public partial class JsealConformanceTests
             [nameof(DynamicImportFollowsTheMapsOptions)] = DynamicImportFollowsTheMapsOptions,
             [nameof(DisposingTheRealmAbandonsADeferredImport)] = DisposingTheRealmAbandonsADeferredImport,
             [nameof(DisposingTheMapRejectsADeferredImport)] = DisposingTheMapRejectsADeferredImport,
+            [nameof(TheHostIsRefusedTheRealmWhileItResolvesOrLoads)] = TheHostIsRefusedTheRealmWhileItResolvesOrLoads,
+            [nameof(AGuestImportMeetsThatRefusalAsATypeError)] = AGuestImportMeetsThatRefusalAsATypeError,
+            [nameof(AnEvaluatedModuleStaysEvaluatedWhenItsPromiseIsAskedForLater)] = AnEvaluatedModuleStaysEvaluatedWhenItsPromiseIsAskedForLater,
+            [nameof(DisposingTheMapRejectsAnEvaluationThatHasNotSettled)] = DisposingTheMapRejectsAnEvaluationThatHasNotSettled,
+            [nameof(DisposingTheMapRejectsAnImportWhoseFailureWasNotDeliveredYet)] = DisposingTheMapRejectsAnImportWhoseFailureWasNotDeliveredYet,
+            [nameof(AfterDisposalAModuleAnswersOnlyItsKeyAndLabel)] = AfterDisposalAModuleAnswersOnlyItsKeyAndLabel,
         };
 
     /// <summary>(engine, case) rows an engine's adapter must pass.</summary>
@@ -252,6 +260,7 @@ public partial class JsealConformanceTests
         public Dictionary<string, string> Labels { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, TaskCompletionSource<JsModuleSource>> Deferred { get; } = new(StringComparer.Ordinal);
         public Func<JsModuleRequest, JsModuleResolution?>? ResolveFirst { get; set; }
+        public Action<JsModuleKey>? LoadFirst { get; set; }
         public List<JsModuleRequest> Resolved { get; } = [];
         public List<string> Loaded { get; } = [];
         public List<CancellationToken> LoadTokens { get; } = [];
@@ -279,6 +288,7 @@ public partial class JsealConformanceTests
         {
             Loaded.Add(key.Value);
             LoadTokens.Add(cancellationToken);
+            LoadFirst?.Invoke(key);
 
             if (Deferred.TryGetValue(key.Value, out var deferred))
                 return new ValueTask<JsModuleSource>(deferred.Task);

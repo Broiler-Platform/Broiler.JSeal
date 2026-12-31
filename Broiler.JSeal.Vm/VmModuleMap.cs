@@ -65,6 +65,7 @@ internal sealed class VmModuleMap : IJsModuleMap
     private readonly HashSet<string> _fetching = new(StringComparer.Ordinal);
     private readonly Dictionary<string, VmModule> _modules = new(StringComparer.Ordinal);
     private readonly List<GraphLoad> _graphs = [];
+    private readonly HashSet<JsHostModuleRequest> _imports = [];
     private readonly Dictionary<string, byte[]> _importArtifacts = new(StringComparer.Ordinal);
 
     private bool _disposed;
@@ -120,48 +121,83 @@ internal sealed class VmModuleMap : IJsModuleMap
 
     /// <inheritdoc />
     /// <remarks>
-    /// Cancels every outstanding host load, releases every host waiter with
-    /// <see cref="ObjectDisposedException"/>, and detaches the map from the realm: a later guest
-    /// <c>import()</c> is refused as a module nobody can find, and a load the host completes late is
-    /// ignored. A guest <c>import()</c> the map had deferred is rejected with a <c>TypeError</c> while
-    /// the realm is still alive; when the realm itself is being disposed nothing is settled, because
-    /// that would run guest reactions during teardown.
+    /// <para>
+    /// The map answers for what it still has in hand: a guest <c>import()</c> it has not handed to the
+    /// realm, for whatever reason, and an evaluation promise it gave the host that has not settled, reject
+    /// with a <c>TypeError</c>. An import it has handed over is the realm's, and settles as its module's
+    /// evaluation does.
+    /// </para>
+    /// <para>
+    /// The map is off the realm before any of that, so a later <c>import()</c> is refused as a module nobody
+    /// can find, and a load the host completes late is ignored.
+    /// </para>
     /// </remarks>
     public void Dispose()
+    {
+        _realm.ThrowIfInModuleHost();
+
+        if (_disposed)
+            return;
+
+        var imports = _imports.ToArray();
+        var evaluations = _modules.Values.Where(static module => module.IsAwaited).ToArray();
+
+        Detach();
+
+        if (imports.Length != 0 || evaluations.Length != 0)
+        {
+            try
+            {
+                _realm.InStep(realm =>
+                {
+                    foreach (var request in imports)
+                        realm.FailModuleRequest(request, JsHostErrorKind.TypeError, "the module map was disposed before the import was loaded");
+
+                    foreach (var module in evaluations)
+                    {
+                        var error = realm.Error(
+                            JsHostErrorKind.TypeError, $"the module map was disposed before '{module.SourceLabel}' finished evaluating");
+                        realm.RejectPromise(module.Answer!, error.Thrown);
+                    }
+                });
+            }
+            catch (JsEngineException)
+            {
+                // The realm's instance has ended, so nothing in it will ever settle or be waited for.
+            }
+        }
+
+        _cancel.Cancel();
+    }
+
+    /// <summary>The same when the realm itself is going: nothing in it settles, because no job will run.</summary>
+    internal void DisposeWithRealm()
     {
         if (_disposed)
             return;
 
-        _disposed = true;
+        Detach();
         _cancel.Cancel();
+    }
 
-        var imports = new List<JsHostModuleRequest>();
+    /// <summary>Takes the map off the realm and releases what waits for it on the host's side.</summary>
+    private void Detach()
+    {
+        _disposed = true;
 
+        _realm.Sources.Modules = null;
+        ((VmModuleHostBridge)_realm.Bridge).Loader = null;
+
+        // Only a host's load has a waiter; a fault nobody observes would be reported as one.
         foreach (var graph in _graphs)
         {
-            if (graph.Request is { } request)
-                imports.Add(request);
-            else
+            if (graph.Request is null)
                 graph.Completion.TrySetException(new ObjectDisposedException(nameof(IJsModuleMap)));
         }
 
-        if (imports.Count != 0 && !_realm.IsDisposed)
-        {
-            _realm.InStep(realm =>
-            {
-                foreach (var request in imports)
-                    realm.FailModuleRequest(request, JsHostErrorKind.TypeError, "the module map was disposed before the import was loaded");
-            });
-        }
-
         _graphs.Clear();
+        _imports.Clear();
         _fetching.Clear();
-
-        if (_realm.Sources.Modules == this)
-            _realm.Sources.Modules = null;
-
-        if (_realm.Bridge is VmModuleHostBridge bridge && bridge.Loader == this)
-            bridge.Loader = null;
     }
 
     // ── guest import() (I12) ───────────────────────────────────────────────────────────────────
@@ -206,6 +242,8 @@ internal sealed class VmModuleMap : IJsModuleMap
         else
             return JsHostModuleLoad.Now;
 
+        _imports.Add(request);
+
         var cleanSpecifier = JsFormat.SplitTypedSpecifier(request.Specifier, out var type);
         if (type.Length > 0)
         {
@@ -231,10 +269,8 @@ internal sealed class VmModuleMap : IJsModuleMap
 
     private void FailImport(JsHostModuleRequest request, JsHostErrorKind kind, string message)
     {
-        if (IsClosed)
-            return;
-
-        _realm.InStep(realm => realm.FailModuleRequest(request, kind, message));
+        if (_imports.Remove(request))
+            _realm.InStep(realm => realm.FailModuleRequest(request, kind, message));
     }
 
     // ── loading ────────────────────────────────────────────────────────────────────────────────
@@ -252,13 +288,16 @@ internal sealed class VmModuleMap : IJsModuleMap
     }
 
     /// <summary>Advances every graph after a load was applied.</summary>
+    /// <remarks>Linking an import runs its modules, and what they call may dispose the map or the realm.</remarks>
     private void Pump()
     {
-        if (IsClosed)
-            return;
-
         foreach (var graph in _graphs.ToArray())
+        {
+            if (IsClosed)
+                return;
+
             Advance(graph, link: true);
+        }
     }
 
     /// <summary>
@@ -268,13 +307,6 @@ internal sealed class VmModuleMap : IJsModuleMap
     /// </summary>
     private bool Advance(GraphLoad graph, bool link)
     {
-        if (graph.Completion.Task.IsCompleted && graph.Request is null)
-        {
-            // The map was disposed by what an earlier graph of this pass ran.
-            _graphs.Remove(graph);
-            return false;
-        }
-
         graph.Edges.Clear();
         graph.Edges[graph.RootKey] = (graph.Specifier, graph.Referrer);
         graph.Awaiting.Clear();
@@ -388,6 +420,8 @@ internal sealed class VmModuleMap : IJsModuleMap
             failure = finished.Exception?.InnerException?.Message ?? "the host's load was cancelled";
         else if (finished.Result.IsFailed)
             failure = $"{finished.Result.Failure}: {finished.Result.Message}";
+        else if (finished.Result.Text is null)
+            failure = "the host answered neither a source nor a failure";
 
         if (failure is not null)
         {
@@ -557,9 +591,6 @@ internal sealed class VmModuleMap : IJsModuleMap
             return;
         }
 
-        if (graph.Completion.Task.IsCompleted)
-            return;
-
         try
         {
             var root = _realm.InStep(realm =>
@@ -588,19 +619,32 @@ internal sealed class VmModuleMap : IJsModuleMap
     /// </summary>
     private void LinkImport(GraphLoad graph, JsHostModuleRequest request, List<string> order)
     {
-        if (IsClosed)
-            return;
+        // COMPILED ONCE PER IMPORTED ROOT: a module's text and resolutions never change once
+        // the map holds them, so neither does the graph under it, and a guest that imports one
+        // specifier in a loop costs the host one compilation rather than one per call.
+        if (!_importArtifacts.TryGetValue(graph.RootKey, out var artifact))
+        {
+            try
+            {
+                _importArtifacts[graph.RootKey] = artifact = Compile(graph.RootKey);
+            }
+            catch (JsEngineException failure)
+            {
+                FailImport(request, JsHostErrorKind.SyntaxError, failure.Message);
+                return;
+            }
+        }
+
+        _imports.Remove(request);
 
         _realm.InStep(realm =>
         {
-            // COMPILED ONCE PER IMPORTED ROOT: a module's text and resolutions never change once
-            // the map holds them, so neither does the graph under it, and a guest that imports one
-            // specifier in a loop costs the host one compilation rather than one per call.
-            if (!_importArtifacts.TryGetValue(graph.RootKey, out var artifact))
-                _importArtifacts[graph.RootKey] = artifact = Compile(graph.RootKey);
-
             using (_realm.Sources.EnterModule(request.Referrer, request.Specifier, artifact))
                 realm.CompleteModuleRequest(request);
+
+            // What the import evaluated may have disposed the map.
+            if (IsClosed)
+                return;
 
             if (!_modules.ContainsKey(graph.RootKey))
             {
@@ -616,8 +660,7 @@ internal sealed class VmModuleMap : IJsModuleMap
             }
 
             // The import's own walk has run as far as it can; asking its root for its evaluation
-            // promise joins that walk rather than starting another, and gives the map the promise
-            // a later IJsModule.Evaluate must answer with.
+            // promise joins that walk rather than starting another, and tells the map when it settles.
             StartEvaluation(realm, _modules[graph.RootKey]);
         });
     }
@@ -700,9 +743,36 @@ internal sealed class VmModuleMap : IJsModuleMap
 
     // ── evaluation ─────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>Starts (or joins) a module's evaluation and answers its evaluation promise.</summary>
+    /// <summary>Starts (or joins) a module's evaluation and answers the host's promise of it.</summary>
+    /// <remarks>
+    /// The promise is the map's own, settled from the realm's, so that disposing the map can reject it: the
+    /// realm's settles only when the module does, and nothing outside the module can make it.
+    /// </remarks>
     internal JsValue Evaluate(VmModule module) =>
-        _realm.InStep(realm => VmMarshal.Wrap(StartEvaluation(realm, module)));
+        _realm.InStep(realm =>
+        {
+            StartEvaluation(realm, module);
+
+            if (module.Answer is null)
+            {
+                module.Answer = realm.NewPromiseCapability();
+                SettleAnswer(realm, module);
+            }
+
+            return VmMarshal.Wrap(module.Answer.Promise);
+        });
+
+    /// <summary>Settles the host's promise of an evaluation, once both exist.</summary>
+    private static void SettleAnswer(JsHostRealm realm, VmModule module)
+    {
+        if (module.Answer is not { } answer || module.Outcome is not { } outcome)
+            return;
+
+        if (outcome.Rejected)
+            realm.RejectPromise(answer, outcome.Reason);
+        else
+            realm.ResolvePromise(answer, JsHostValue.Undefined);
+    }
 
     /// <summary>A module's namespace object, the identical one on every call.</summary>
     internal JsValue NamespaceOf(VmModule module)
@@ -715,17 +785,17 @@ internal sealed class VmModuleMap : IJsModuleMap
             : _realm.InStep(realm => HandleOf(realm, module).Namespace));
     }
 
-    /// <summary>The module's own evaluation promise, asked for once, with one reaction on it.</summary>
+    /// <summary>Has the realm evaluate a module, once, and records how that ends.</summary>
     /// <remarks>
-    /// The profile answers the same promise however often it is asked, so the map keeps it for
-    /// <see cref="IJsModule.Evaluate"/>. The reaction carries no state: it only tells the map that
-    /// this evaluation's settlement has been delivered, which is what the contract's
-    /// <see cref="JsModuleStatus.Evaluated"/> waits for (<see cref="StatusOf"/>).
+    /// The reactions tell the map that the evaluation's settlement has been delivered, which is what the
+    /// contract's <see cref="JsModuleStatus.Evaluated"/> waits for (<see cref="StatusOf"/>). A module that has
+    /// finished as part of an earlier evaluation is not covered by this one: asking for its promise does
+    /// not undo what its status already said.
     /// </remarks>
-    private JsHostValue StartEvaluation(JsHostRealm realm, VmModule root)
+    private void StartEvaluation(JsHostRealm realm, VmModule root)
     {
-        if (!root.Promise.IsMissing)
-            return root.Promise;
+        if (root.Started)
+            return;
 
         // Refused before anything runs: an evaluation whose settlement the map cannot observe would
         // leave every module of its graph EvaluatingAsync for good.
@@ -735,7 +805,8 @@ internal sealed class VmModuleMap : IJsModuleMap
 
         foreach (var key in Closure(root.Key.Value))
         {
-            if (_modules.TryGetValue(key, out var member))
+            if (_modules.TryGetValue(key, out var member) &&
+                Classify(realm, key, member.Covering, out _) is not (JsModuleStatus.Evaluated or JsModuleStatus.Errored))
             {
                 member.Covering++;
                 covered.Add(member);
@@ -744,9 +815,20 @@ internal sealed class VmModuleMap : IJsModuleMap
 
         try
         {
-            var promise = root.Promise = realm.EvaluateModule(HandleOf(realm, root));
-            Observe(realm, then, promise, () => Release(covered));
-            return promise;
+            var promise = realm.EvaluateModule(HandleOf(realm, root));
+
+            Observe(realm, then, promise, (realm, rejected, reason) =>
+            {
+                // A module whose body asked for its own evaluation is told twice, and is told the same.
+                root.Outcome ??= (rejected, reason);
+
+                if (!IsClosed)
+                    SettleAnswer(realm, root);
+
+                Release(covered);
+            });
+
+            root.Started = true;
         }
         catch
         {
@@ -766,16 +848,20 @@ internal sealed class VmModuleMap : IJsModuleMap
         covered.Clear();
     }
 
-    /// <summary>Attaches one host reaction, for either settlement, through the captured intrinsic <c>then</c>.</summary>
-    private static void Observe(JsHostRealm realm, JsHostValue then, JsHostValue promise, Action settled)
+    /// <summary>
+    /// Attaches a host reaction for each settlement through the captured intrinsic <c>then</c>: whether the
+    /// promise was rejected, and with what.
+    /// </summary>
+    private static void Observe(JsHostRealm realm, JsHostValue then, JsHostValue promise, Action<JsHostRealm, bool, JsHostValue> settled)
     {
-        var reaction = realm.NewMethod(string.Empty, (JsHostRealm _, JsHostValue _, ReadOnlySpan<JsHostValue> _) =>
-        {
-            settled();
-            return JsHostValue.Undefined;
-        }, 1);
+        realm.Invoke(then, promise, [Reaction(rejected: false), Reaction(rejected: true)]);
 
-        realm.Invoke(then, promise, [reaction, reaction]);
+        JsHostValue Reaction(bool rejected) =>
+            realm.NewMethod(string.Empty, (JsHostRealm realm, JsHostValue _, ReadOnlySpan<JsHostValue> arguments) =>
+            {
+                settled(realm, rejected, arguments.Length != 0 ? arguments[0] : JsHostValue.Undefined);
+                return JsHostValue.Undefined;
+            }, 1);
     }
 
     /// <summary>The intrinsic <c>Promise.prototype.then</c> captured at realm creation.</summary>
@@ -1014,8 +1100,17 @@ internal sealed class VmModule(VmModuleMap map, string key, string label) : IJsM
     /// <summary>The profile's handle, once something needed it; see <see cref="VmModuleMap"/>'s remarks.</summary>
     internal JsHostModule? Handle { get; set; }
 
-    /// <summary>The module's own evaluation promise once the map asked for it, else Missing.</summary>
-    internal JsHostValue Promise { get; set; } = JsHostValue.Missing;
+    /// <summary>Whether the map has asked the realm to evaluate this module, for the host or for an import.</summary>
+    internal bool Started { get; set; }
+
+    /// <summary>How that evaluation ended, once its settlement was delivered.</summary>
+    internal (bool Rejected, JsHostValue Reason)? Outcome { get; set; }
+
+    /// <summary>The promise <see cref="Evaluate"/> answers, once the host has asked for it.</summary>
+    internal JsHostPromiseCapability? Answer { get; set; }
+
+    /// <summary>Whether the host holds a promise of this module's that has not settled.</summary>
+    internal bool IsAwaited => Answer is not null && Outcome is null;
 
     /// <summary>How many evaluations the map started, and has not seen settle, cover this module.</summary>
     internal int Covering { get; set; }

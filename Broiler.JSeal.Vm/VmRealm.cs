@@ -237,7 +237,7 @@ internal partial class VmRealm : IJsRealm
 
         // The module map first: its loads are cancelled and its waiters released while the
         // instance still exists, and nothing it does afterwards reaches the realm.
-        _moduleMap?.Dispose();
+        _moduleMap?.DisposeWithRealm();
 
         _session.Dispose();
     }

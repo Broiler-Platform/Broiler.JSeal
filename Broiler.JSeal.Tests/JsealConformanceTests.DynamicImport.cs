@@ -67,6 +67,7 @@ public partial class JsealConformanceTests
         Assert.Equal("fulfilled", state);
         Assert.True(map.TryGetModule(new JsModuleKey("mem:/late"), out var late));
         Assert.Equal(late!.GetNamespace(), ns);
+        Assert.Equal("fulfilled", Settlement(realm, host, late.Evaluate()).State);
         Assert.Equal(7d, realm.GetProperty(ns, "seen").AsNumber);
         Assert.Equal(JsModuleStatus.Evaluated, late.Status);
 
@@ -168,6 +169,9 @@ public partial class JsealConformanceTests
         Assert.Equal(JsModuleStatus.Errored, Module(map, "pair").Status);
         Assert.Equal(JsModuleStatus.Errored, Module(map, "a").Status);
         Assert.Equal(JsModuleStatus.Linked, Module(map, "b").Status);
+
+        // The import evaluated the module, and its own promise says what the import did.
+        Assert.Equal(("rejected", reason), Settlement(realm, host, Module(map, "pair").Evaluate()));
 
         // The untouched sibling runs when it is imported itself.
         Assert.Equal("fulfilled", Settlement(realm, host, Load(realm, main, "./b")).State);
@@ -324,6 +328,7 @@ public partial class JsealConformanceTests
         var main = await LoadRoot(realm, map, host, "./main");
         Assert.Equal("fulfilled", Settlement(realm, host, main.Evaluate()).State);
 
+        var load = Export(realm, main, "load");
         var importing = Load(realm, main, "./slow");
         RunUntilIdle(realm, host);
 
@@ -333,9 +338,13 @@ public partial class JsealConformanceTests
         Assert.Equal("rejected", state);
         Assert.Equal("TypeError", ErrorName(realm, reason));
 
-        // The realm lives on, and a late completion does nothing.
+        // The realm lives on, and a late completion does nothing. A later import() rejects the same way,
+        // unless the calling module imports the specifier statically: the language answers that one.
         never.SetResult(new JsModuleSource("export const late = 1;"));
         RunUntilIdle(realm, host);
+        (state, reason) = Settlement(realm, host, realm.Invoke(load, JsValue.Undefined, [JsValue.String("./other")]));
+        Assert.Equal("rejected", state);
+        Assert.Equal("TypeError", ErrorName(realm, reason));
         Assert.Equal(2d, realm.EvaluateHostScript("1 + 1", "test:after-map-disposal").AsNumber);
     }
 }
