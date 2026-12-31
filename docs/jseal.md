@@ -468,6 +468,19 @@ Measured on x86-64 Linux, milliseconds, best of four:
 
 Loading costs more than it did, because the program is translated and its code written as well.
 
+**Every entry into a VM realm has an allowance of its own**: a script, a call, a drain of the job queue, or
+all that a host does in one `RunTurn`. Nothing it spends adds up over the life of a document. An entry may
+run ten billion instructions, which is 15 to 20 seconds of the tightest endless loop as machine code and
+about a minute of ordinary computing; everything else has the most the VM's profile admits. Time is not what
+ends a script, because it also passes while a host function waits, for a dialog the user has left open for
+instance; its limit is an hour.
+
+An entry that spends its allowance **ends the realm**. The host gets a `JsEngineException` whose
+`RealmEnded` is true and whose message says what was spent, and so does every later attempt. A host that
+sees it stops feeding the realm timers and events, disposes of it and tells the user, as a browser does for
+a page that has crashed. What a realm *holds* is one amount for all of its life, 2 GiB, and
+[is not given back yet](roadmap.md).
+
 Both the contracts and this provider are marked compatible with Native AOT, and the package check publishes
 its VM consumer that way: one executable that still writes and runs machine code.
 

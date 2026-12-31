@@ -58,6 +58,16 @@ public sealed class JsEngineException : Exception
     public JsValue Thrown { get; }
 
     /// <summary>
+    /// Whether the realm has ended: nothing runs in it any more, and every later operation fails like this
+    /// one. All that is left to do with it is to dispose of it, and to tell the user.
+    /// </summary>
+    /// <remarks>
+    /// Broiler.VM ends a realm when one entry into it spends more than an entry may, as a script does that
+    /// never returns; the message says what was spent. Broiler.JS sets no such limits and never ends a realm.
+    /// </remarks>
+    public bool RealmEnded { get; init; }
+
+    /// <summary>
     /// The JavaScript stack at the throw, when the engine supplied one. The CLR
     /// <see cref="Exception.StackTrace"/> is the host's stack and is a different question.
     /// </summary>

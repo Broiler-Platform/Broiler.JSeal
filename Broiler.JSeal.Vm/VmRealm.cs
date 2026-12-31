@@ -34,6 +34,9 @@ internal sealed partial class VmRealm : IJsRealm, IJsModules
 
     private bool _disposed;
 
+    /// <summary>What ended the realm, once something has.</summary>
+    private string? _ended;
+
     internal VmRealm(
         VmSession session,
         VmHostBridge bridge,
@@ -147,9 +150,17 @@ internal sealed partial class VmRealm : IJsRealm, IJsModules
     /// turn is an invocation, so an exception escaping it would be flattened into an outcome and a
     /// reason, and a page's own <c>TypeError</c> would reach the bridge as "the invocation faulted".
     /// Capturing it on the way out keeps a guest throw a guest throw.
+    /// <para>
+    /// <b>A turn that spends its allowance ends the realm</b> (<see cref="VmAllowances"/>). What was raised
+    /// under it then says only that it was cut off, so the outcome is asked first, and the cause is kept: the
+    /// VM answers any later turn that the instance is over, and not why.
+    /// </para>
     /// </remarks>
     private TResult InTurn<TState, TResult>(TState state, Func<JsHostRealm, TState, TResult> body)
     {
+        if (_ended is { } cause)
+            throw Ended(cause, null);
+
         var result = default(TResult);
         ExceptionDispatchInfo? failure = null;
 
@@ -168,16 +179,27 @@ internal sealed partial class VmRealm : IJsRealm, IJsModules
         var request = new VmInvocationRequest(new VmUtf8Text(TurnEntryPoint));
         var outcome = _session.Instance.Invoke(in request, CancellationToken.None);
 
-        failure?.Throw();
-
         if (outcome.Outcome is not VmOutcome.Normal)
         {
-            throw new JsEngineException(
-                $"the Broiler.VM instance answered {outcome.Outcome}/{outcome.Reason} for a host turn");
+            var answer = $"the Broiler.VM instance answered {outcome.Outcome}/{outcome.Reason} for a host turn";
+
+            // Any other refusal, of a second thread's turn while one is running for instance, ends nothing.
+            if (_session.Instance.State is not VmInstanceState.Faulted)
+                throw new JsEngineException(answer, failure?.SourceException);
+
+            _ended = outcome.Outcome is VmOutcome.ResourceExhaustion
+                ? VmAllowances.Spent(outcome.Diagnostics, _session.InstructionsPerEntry)
+                : answer;
+
+            throw Ended(_ended, failure?.SourceException);
         }
 
+        failure?.Throw();
         return result!;
     }
+
+    private static JsEngineException Ended(string cause, Exception? cut) =>
+        new($"The realm has ended: {cause}.", cut) { RealmEnded = true };
 
     /// <summary>The profile's name for a turn, in the encoding a request carries.</summary>
     private static readonly byte[] TurnEntryPoint =

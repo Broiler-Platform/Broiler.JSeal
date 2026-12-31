@@ -99,6 +99,9 @@ public sealed class VmEngineProvider : IJsEngineProvider
     /// <summary>The programs of host scripts this provider's realms keep and share, when not the form's.</summary>
     internal VmScriptCache? Scripts { get; init; }
 
+    /// <summary>How many instructions one entry into a realm may run; a test has less patience than a page.</summary>
+    internal ulong InstructionsPerEntry { get; init; } = VmAllowances.InstructionsPerEntry;
+
     /// <inheritdoc />
     public IJsRealm CreateRealm(JsRealmOptions options)
     {
@@ -107,7 +110,7 @@ public sealed class VmEngineProvider : IJsEngineProvider
         var bridge = new VmHostBridge();
         var form = Form;
         var sources = new VmSourceProvider(form, options.AllowGuestEval, Scripts ?? form.Scripts);
-        var session = VmSession.Open(bridge, sources);
+        var session = VmSession.Open(bridge, sources, InstructionsPerEntry);
 
         var capabilities = options.AllowGuestEval
             ? Capabilities

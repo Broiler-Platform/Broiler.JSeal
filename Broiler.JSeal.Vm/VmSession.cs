@@ -15,13 +15,18 @@ internal sealed class VmSession : IDisposable
     /// <summary>The caller identity this provider verifies its artifacts under.</summary>
     private const string Caller = "broiler-jseal-vm://realm";
 
-    private static readonly ImmutableArray<VmCeilingSpec> Ceilings = DefaultCeilings();
-
     private readonly VmRuntime _runtime;
     private VmVerifiedArtifact? _artifact;
     private VmInstance? _instance;
 
-    private VmSession(VmRuntime runtime) => _runtime = runtime;
+    private VmSession(VmRuntime runtime, ulong instructions)
+    {
+        _runtime = runtime;
+        InstructionsPerEntry = instructions;
+    }
+
+    /// <summary>How many instructions one entry may run.</summary>
+    internal ulong InstructionsPerEntry { get; }
 
     /// <summary>The instance a turn is asked of.</summary>
     internal VmInstance Instance => _instance!;
@@ -30,13 +35,11 @@ internal sealed class VmSession : IDisposable
     /// Builds the realm <paramref name="bridge"/> is handed, or throws having disposed whatever part of
     /// it was built.
     /// </summary>
-    internal static VmSession Open(VmHostBridge bridge, VmSourceProvider sources)
+    internal static VmSession Open(VmHostBridge bridge, VmSourceProvider sources, ulong instructions)
     {
-        var catalog = VmCatalog.CreateBuilder()
-            .Add(sources.Form.Profile(bridge))
-            .Build();
-
-        var created = VmRuntime.Create(catalog, Options(sources));
+        var profile = sources.Form.Profile(bridge);
+        var catalog = VmCatalog.CreateBuilder().Add(profile).Build();
+        var created = VmRuntime.Create(catalog, Options(sources, VmAllowances.For(profile, instructions)));
 
         if (!created.TryGetRuntime(out var runtime))
         {
@@ -44,7 +47,7 @@ internal sealed class VmSession : IDisposable
                 $"the Broiler.VM runtime refused creation: {created.Outcome}/{created.Reason}");
         }
 
-        var session = new VmSession(runtime);
+        var session = new VmSession(runtime, instructions);
 
         try
         {
@@ -93,20 +96,6 @@ internal sealed class VmSession : IDisposable
         _runtime.Dispose();
     }
 
-    private static ImmutableArray<VmCeilingSpec> DefaultCeilings()
-    {
-        var ceilings = ImmutableArray.CreateBuilder<VmCeilingSpec>();
-
-        foreach (var dimension in VmBudgetDimensions.All)
-        {
-            ceilings.Add(dimension is VmBudgetDimension.LiveRuntimes
-                ? VmCeilingSpec.AdoptParentRemaining(dimension)
-                : VmCeilingSpec.AdoptProfileDefault(dimension));
-        }
-
-        return ceilings.ToImmutable();
-    }
-
     /// <summary>
     /// The runtime this provider builds: the host-surface permission, a compiler behind <c>eval</c>, and
     /// the module map's answers.
@@ -117,7 +106,7 @@ internal sealed class VmSession : IDisposable
     /// it is a composition saying that this runtime's realms may have host objects in them, which is
     /// the permission the whole seam hangs on.
     /// </remarks>
-    private static VmRuntimeCreationOptions Options(VmSourceProvider sources)
+    private static VmRuntimeCreationOptions Options(VmSourceProvider sources, ImmutableArray<VmCeilingSpec> ceilings)
     {
         var capabilities = ImmutableArray.CreateBuilder<VmCapabilityRegistration>();
 
@@ -144,7 +133,7 @@ internal sealed class VmSession : IDisposable
 
         return new VmRuntimeCreationOptions(
             aggregateBudget: null,
-            ceilings: Ceilings,
+            ceilings: ceilings,
             maxSuspendedResidency: TimeSpan.FromMinutes(1),
             maxLiveSuspendedOperations: 1,
             guestLoadBounds: VmGuestLoadBoundsSpec.AdoptProfileMaxima,
