@@ -3,7 +3,7 @@
 [Roadmap index](roadmap.md). I09 and I11 are **complete**, and so are I02, I04, I06 and I08 since
 2026-12-30, against the pinned Broiler.VM `0.1.0-preview.6`. The VM halves of I01, I03, I05, I07,
 I11 and I12, and I14-I17, are released since `0.1.0-preview.4`, against which JSeal adopted I11, I12's
-VM routing and I18's VM clone. I10, I12 and I18 are **partial**; I13 and I19 are not started. These
+VM routing and I18's VM clone. I10, I12, I13 and I18 are **partial**; I19 is not started. These
 slices concern the host surface and JSeal contracts; missing adapter behavior does not imply the VM
 lacks the underlying language feature. Native host API additions map primarily to VM JSP-10; modules
 to JSW-8; job integration to JSW-7. Structured clone needs explicit owning milestones in the VM
@@ -201,8 +201,8 @@ unavailable API reference with an unrelated adapter fix.
   adapter below was re-created from the prepared patch against that package, and **all 47
   provider-neutral module cases pass on broiler-vm with no gap row**, alongside
   `VmModuleAdapterTests` for the gate, `MaxModules`, host re-entry and a realm without the
-  contract. It stays behind the internal `VmEngineProvider.EnableModuleContract` gate, and no
-  capability is declared, pending I13. The history follows. Upstream, the Broiler.VM working tree
+  contract. It stayed behind the internal `VmEngineProvider.EnableModuleContract` gate until I13
+  published it. The history follows. Upstream, the Broiler.VM working tree
   had `JsHostRealm.LoadModule`/`EvaluateModule` (JSD-0024 section 15), an
   evaluation walk that follows the pinned algorithm including concurrent async siblings and
   [[AsyncEvaluationOrder]] settlement, and `JsHostRealm.TryGetModuleState` ([[Status]], the
@@ -265,6 +265,16 @@ unavailable API reference with an unrelated adapter fix.
 
 ## I13 — Verify module cycles, async completion, and capability publication
 
+- **Status:** Done for Broiler.VM on 2026-12-31, against the pinned `0.1.0-preview.6`; Broiler.JS
+  remains. broiler-vm declares Modules and DynamicImport, its internal gate is gone and every realm
+  implements `IJsModules`. The two skipped placeholders became witnesses, a provider without the flags
+  gets refusal rows, and the "recorded gap" kind, which held only these two flags, is gone. Six shared
+  cases were added: host re-entry (rule 12) for a host's load and for a guest's `import()`, teardown
+  (rule 13) of evaluations, imports and modules, and the status of a module whose promise is asked for
+  late. They found the VM map leaving promises unsettled after disposal, fixed with them. The package
+  consumer runs a graph and an `import()`. Broiler.JS keeps its gate: it refuses `import()`, links only
+  when it evaluates, and `ModuleSupport` awaits
+  [an owner decision](jseal.modules.md#owner-decisions-pending).
 - **Owner / prerequisites:** JSeal integration; I10-I12 and J18.
 - **Work:** Complete shared tests for cycles, live bindings, top-level await, rejection propagation,
   resolver reentry, and teardown. Fix issues in their owning engine/adapter slices rather than

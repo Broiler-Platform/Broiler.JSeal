@@ -56,9 +56,8 @@ consumer also evaluates `(function(x){ return eval('arguments[0] + x'); })(7)` a
 VM function-scope direct eval remains V13-V15's separate work. These run through the sole provider
 PackageReference, with no engine-specific preload. The JS consumer verifies that installing Modules
 does not enable `Modules` or `DynamicImport` capabilities without the existing host opt-in.
-I10 adds a check for every provider: the module contract types (`IJsModules`, `IJsModuleMap`,
-`JsModuleException`) are public in the packaged contracts, no packaged realm implements
-`IJsModules`, and no provider declares either module flag before I13.
+The VM consumer loads, links and evaluates a module graph with an `import()` in it from an in-memory
+host, through the packaged contracts alone (I13). Both providers run several operations in one turn.
 
 The report records the full shipped and loaded sets, assembly versions/hashes, resolved package
 identities/hashes, source revision/working-tree state, harness input hashes and command outputs.

@@ -41,13 +41,13 @@ internal sealed class VmSession : IDisposable
     /// Builds the realm <paramref name="bridge"/> is handed, or throws having disposed whatever part of
     /// it was built.
     /// </summary>
-    internal static VmSession Open(VmHostBridge bridge, VmSourceProvider sources, bool moduleContract)
+    internal static VmSession Open(VmHostBridge bridge, VmSourceProvider sources)
     {
         var catalog = VmCatalog.CreateBuilder()
             .Add(JavaScriptProfile.DescriptorHostingRealms(bridge))
             .Build();
 
-        var created = VmRuntime.Create(catalog, Options(sources, moduleContract));
+        var created = VmRuntime.Create(catalog, Options(sources));
 
         if (!created.TryGetRuntime(out var runtime))
         {
@@ -137,8 +137,8 @@ internal sealed class VmSession : IDisposable
     }
 
     /// <summary>
-    /// The runtime this provider builds: the host-surface permission, and a compiler behind
-    /// <c>eval</c>.
+    /// The runtime this provider builds: the host-surface permission, a compiler behind <c>eval</c>, and
+    /// the module map's answers.
     /// </summary>
     /// <remarks>
     /// <b>The host-surface capability is registered with a handler that does nothing, and that is
@@ -146,7 +146,7 @@ internal sealed class VmSession : IDisposable
     /// it is a composition saying that this runtime's realms may have host objects in them, which is
     /// the permission the whole seam hangs on.
     /// </remarks>
-    private static VmRuntimeCreationOptions Options(VmSourceProvider sources, bool moduleContract)
+    private static VmRuntimeCreationOptions Options(VmSourceProvider sources)
     {
         var capabilities = ImmutableArray.CreateBuilder<VmCapabilityRegistration>();
 
@@ -161,20 +161,15 @@ internal sealed class VmSession : IDisposable
         capabilities.Add(VmCapabilityRegistration.ArtifactProvider(
             JavaScriptProfile.SourceProviderCapability, sources));
 
-        // THE RESOLVER ONLY FOR A MODULE REALM. The profile asks it to confirm every resolution of
-        // a module graph before linking it (JSD-0024 section 15.1), and a realm that answers module
-        // requests from no map has none to confirm; leaving it unregistered keeps such a realm's
-        // module artifacts refused exactly as before the contract existed.
-        if (moduleContract)
-        {
-            capabilities.Add(VmCapabilityRegistration.Value(
-                JavaScriptProfile.ResolveCapability,
-                (VmBytes argument, out VmOpaqueRef answer) =>
-                {
-                    answer = default;
-                    return sources.ConfirmResolution(argument.Span) ? VmHostCallOutcome.Completed : VmHostCallOutcome.Refused;
-                }));
-        }
+        // The profile asks this to confirm every resolution of a module graph before linking it
+        // (JSD-0024 section 15.1). A realm with no open map confirms none, so it links none.
+        capabilities.Add(VmCapabilityRegistration.Value(
+            JavaScriptProfile.ResolveCapability,
+            (VmBytes argument, out VmOpaqueRef answer) =>
+            {
+                answer = default;
+                return sources.ConfirmResolution(argument.Span) ? VmHostCallOutcome.Completed : VmHostCallOutcome.Refused;
+            }));
 
         return new VmRuntimeCreationOptions(
             aggregateBudget: null,

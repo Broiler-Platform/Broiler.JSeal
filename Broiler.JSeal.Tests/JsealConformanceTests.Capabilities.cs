@@ -7,8 +7,8 @@ using Broiler.JSeal.Providers;
 namespace Broiler.JSeal.Tests;
 
 /// <summary>
-/// Capability coverage: a witness for every flag a provider declares, an explicit refusal for every
-/// flag it does not, and the gaps no contract can reach yet.
+/// Capability coverage: a witness for every flag a provider declares, and an explicit refusal for every
+/// flag it does not.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,13 +25,12 @@ namespace Broiler.JSeal.Tests;
 /// when it does not, so a declaration that a realm cannot honour fails instead of passing vacuously.
 /// </para>
 /// <para>
-/// <b>An undeclared capability is a separate row, not a skipped witness, and there are three kinds.</b>
-/// <see cref="AnUndeclaredCapabilityIsAnExplicitRefusalNotAPass"/> runs a specified refusal of a
-/// gated contract member; <see cref="AnUndeclaredCapabilityWithNoGatedMemberIsOnlyAbsent"/> asserts
-/// absence where the contract specifies no refusal; <see cref="AnUndeclaredCapabilityWithNoContractIsARecordedGap"/>
-/// names a capability no contract can reach yet. Each runs once per provider and capability the
-/// provider does not declare, so a test report names every one by its kind. The witnesses never run
-/// for such a provider, so none of these rows can be counted as a passing implementation.
+/// <b>An undeclared capability is a separate row, not a skipped witness, and there are two kinds.</b>
+/// <see cref="AnUndeclaredCapabilityIsAnExplicitRefusalNotAPass"/> runs a specified refusal, and
+/// <see cref="AnUndeclaredCapabilityWithNoGatedMemberIsOnlyAbsent"/> asserts absence where the contract
+/// specifies none. Each runs once per provider and capability the provider does not declare, so a test
+/// report names every one by its kind. The witnesses never run for such a provider, so none of these rows
+/// can be counted as a passing implementation.
 /// </para>
 /// </remarks>
 public partial class JsealConformanceTests
@@ -49,8 +48,8 @@ public partial class JsealConformanceTests
             .Select(provider => new object[] { provider.Name });
 
     /// <summary>
-    /// Every (provider, single capability) pair the provider does not declare and whose absence a
-    /// contract member refuses, as specified in <see cref="CapabilityRefusals"/>.
+    /// Every (provider, single capability) pair the provider does not declare and whose absence the
+    /// contract makes observable, as specified in <see cref="CapabilityRefusals"/>.
     /// </summary>
     public static IEnumerable<object[]> UndeclaredCapabilities => Undeclared(CapabilityRefusals.ContainsKey);
 
@@ -58,9 +57,6 @@ public partial class JsealConformanceTests
     /// Every undeclared pair whose absence no contract member refuses: see <see cref="AbsenceOnly"/>.
     /// </summary>
     public static IEnumerable<object[]> UndeclaredCapabilitiesWithNoGatedMember => Undeclared(AbsenceOnly.ContainsKey);
-
-    /// <summary>Every undeclared pair that is a recorded gap: see <see cref="CoverageGaps"/>.</summary>
-    public static IEnumerable<object[]> UndeclaredGaps => Undeclared(CoverageGaps.ContainsKey);
 
     /// <summary>
     /// The engine name of the single row a kind of undeclared row has when no registered provider
@@ -128,35 +124,10 @@ public partial class JsealConformanceTests
             [JsCapabilities.StructuredClone] = nameof(ACloneIsACopyRatherThanTheSameObject),
             [JsCapabilities.ReentrantHostCalls] = nameof(AHostFunctionMayCallBackIntoScriptWhileTheEngineIsInsideIt),
             [JsCapabilities.BinaryData] = nameof(AMintedArrayBufferIsTheRealmsOwnAndAViewOverItSeesTheBytes),
-        };
-
-    /// <summary>
-    /// The capabilities no JSEAL contract can exercise yet, and why. A recorded gap, not an exemption.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// <see cref="JsCapabilities.Modules"/> and <see cref="JsCapabilities.DynamicImport"/> describe
-    /// binding an ES-module import end to end, and <see cref="IJsSource"/>, the only contract that
-    /// takes source, has no module entry point: its three members run a script, which is a different
-    /// thing from linking and evaluating a module graph. The optional <see cref="IJsModules"/>
-    /// contract exists since I10 and its shared cases run through the providers' internal gate
-    /// (<c>JsealConformanceTests.Modules.cs</c>); I13 turns them into these witnesses.
-    /// </para>
-    /// <para>
-    /// <b>A provider that declares one of these fails the suite until then.</b> A declared capability
-    /// with nothing to witness it is exactly the claim this table exists to catch, so the gap reason
-    /// is reported in the failure instead of being accepted as coverage. A provider that does not
-    /// declare them gets a row of <see cref="AnUndeclaredCapabilityWithNoContractIsARecordedGap"/>,
-    /// never a refusal row: with no member to call there is nothing that could be refused.
-    /// </para>
-    /// </remarks>
-    private static readonly IReadOnlyDictionary<JsCapabilities, string> CoverageGaps =
-        new Dictionary<JsCapabilities, string>
-        {
-            [JsCapabilities.Modules] =
-                "IJsModules is reached only through the internal I10 gate; I13 publishes the flag with its witness",
-            [JsCapabilities.DynamicImport] =
-                "import() is routed through the module map by I12; I13 publishes the flag with its witness",
+            // The shortest path through each half of the module contract. A provider that declares
+            // Modules also passes every case of the contract; see EveryModuleContractGapNamesACaseAndAReason.
+            [JsCapabilities.Modules] = nameof(AModuleGraphIsLoadedLinkedAndEvaluatedThroughTheRealmsMap),
+            [JsCapabilities.DynamicImport] = nameof(AGuestImportIsAnsweredByTheRealmsMap),
         };
 
     /// <summary>
@@ -166,16 +137,17 @@ public partial class JsealConformanceTests
     /// <para>
     /// Each entry calls a contract member that depends on the capability and expects
     /// <see cref="JsCapabilityUnavailableException"/> naming it, which is the contract's documented
-    /// rule for an unsupported capability (<see cref="JsCapabilities"/>). Nothing here goes beyond
-    /// that rule, and no entry needs another capability to make its call.
+    /// rule for an unsupported capability (<see cref="JsCapabilities"/>). The two module flags have no
+    /// member to call: a realm without Modules does not implement <see cref="IJsModules"/>, and a guest's
+    /// <c>import()</c> rejects in a realm without DynamicImport.
     /// </para>
     /// <para>
     /// <b>Most entries are specifications no registered provider exercises.</b> Both providers declare
-    /// the Document bundle and GuestEval, so the only refusal a test run reaches today is WorkerRealms,
-    /// from broiler-vm. The others are checked only for existence, by
-    /// <see cref="EveryClaimOfCoverageNamesATheoryDrivenByItsOwnCapability"/>, and run only once a
-    /// provider without the capability is registered; they are not evidence that any provider refuses
-    /// correctly today.
+    /// the Document bundle and GuestEval, so the only refusals a test run reaches today are the module
+    /// flags', from broiler-js, and WorkerRealms', from broiler-vm. The others are checked only for
+    /// existence, by <see cref="EveryClaimOfCoverageNamesATheoryDrivenByItsOwnCapability"/>, and run only
+    /// once a provider without the capability is registered; they are not evidence that any provider
+    /// refuses correctly today.
     /// </para>
     /// </remarks>
     private static readonly IReadOnlyDictionary<JsCapabilities, Action<IJsRealm>> CapabilityRefusals =
@@ -198,6 +170,8 @@ public partial class JsealConformanceTests
                 AssertRefused(realm, JsCapabilities.BinaryData, () => realm.NewArrayBuffer([1])),
             [JsCapabilities.WorkerRealms] = RefusesWorkerRealms,
             [JsCapabilities.StructuredClone] = RefusesStructuredClone,
+            [JsCapabilities.Modules] = realm => Assert.False(realm is IJsModules),
+            [JsCapabilities.DynamicImport] = RefusesAGuestsImport,
         };
 
     /// <summary>
@@ -283,6 +257,22 @@ public partial class JsealConformanceTests
     }
 
     /// <summary>
+    /// What a guest's <c>import()</c> does in a realm that does NOT declare DynamicImport: it rejects with
+    /// a <c>TypeError</c>, for a name an engine may know by itself as for any other.
+    /// </summary>
+    private static void RefusesAGuestsImport(IJsRealm realm)
+    {
+        foreach (var specifier in new[] { "./x", "module", "clr" })
+        {
+            realm.EvaluateHostScript(
+                $"globalThis.imported = 'pending'; import('{specifier}').then(() => {{ imported = 'loaded'; }}, e => {{ imported = e.name; }});",
+                "test:refused-import");
+            realm.DrainJobs();
+            Assert.Equal((specifier, "TypeError"), (specifier, realm.GetProperty(realm.Global, "imported").AsString));
+        }
+    }
+
+    /// <summary>
     /// A capability a provider does not declare is absent from its realms and refused explicitly.
     /// </summary>
     /// <remarks>
@@ -320,41 +310,6 @@ public partial class JsealConformanceTests
         using var realm = UndeclaredRealm(engine, capability);
 
         Assert.True(AbsenceOnly.ContainsKey(capability), $"{capability} has no recorded reason for an absence-only row.");
-    }
-
-    /// <summary>
-    /// A capability no contract can reach yet: absent, and reported as a gap rather than a refusal.
-    /// </summary>
-    /// <remarks>
-    /// <b>A pass here is not coverage of anything.</b> It asserts that the provider does not declare
-    /// the capability and that the gap has a recorded reason; the capability itself is exercised by
-    /// no test in this suite, for any provider. The theory is named for the gap so that a report lists
-    /// these rows as recorded gaps, and <see cref="TheModulesWitnessIsNotExercisedUntilI13"/> and
-    /// <see cref="TheDynamicImportWitnessIsNotExercisedUntilI13"/> are skipped so that the report's
-    /// skip count shows the missing witnesses as well.
-    /// </remarks>
-    [Theory]
-    [MemberData(nameof(UndeclaredGaps))]
-    public void AnUndeclaredCapabilityWithNoContractIsARecordedGap(string engine, JsCapabilities capability)
-    {
-        if (IsPlaceholderRow(engine, capability, CoverageGaps.ContainsKey))
-            return;
-
-        using var realm = UndeclaredRealm(engine, capability);
-
-        Assert.True(CoverageGaps.ContainsKey(capability), $"{capability} is not a recorded gap.");
-    }
-
-    /// <summary>The missing Modules witness, reported as not exercised. I13 replaces it.</summary>
-    [Fact(Skip = "Not exercised: JSEAL has no module-graph contract; I09-I12 add it and I13 supplies the Modules witness.")]
-    public void TheModulesWitnessIsNotExercisedUntilI13()
-    {
-    }
-
-    /// <summary>The missing DynamicImport witness, reported as not exercised. I13 replaces it.</summary>
-    [Fact(Skip = "Not exercised: JSEAL has no module-loader contract; I09-I12 add it and I13 supplies the DynamicImport witness.")]
-    public void TheDynamicImportWitnessIsNotExercisedUntilI13()
-    {
     }
 
     /// <summary>
@@ -399,45 +354,37 @@ public partial class JsealConformanceTests
                 $"{capability}'s witness '{CapabilityWitnesses[capability]}' takes no rows from {nameof(EnginesDeclaring)}.");
     }
 
-    /// <summary>
-    /// The declared capabilities with no witness, gaps included.
-    /// </summary>
-    internal static JsCapabilities[] UnwitnessedClaims(JsCapabilities declared) =>
-        SingleCapabilities()
-            .Where(capability => declared.HasFlag(capability))
-            .Where(capability => !CapabilityWitnesses.ContainsKey(capability))
-            .ToArray();
-
     [Theory]
     [MemberData(nameof(Engines))]
     public void EveryCapabilityAProviderDeclaresIsExercisedBySomeTest(string engine)
     {
-        var unwitnessed = UnwitnessedClaims(Provider(engine).Capabilities);
+        var unwitnessed = SingleCapabilities()
+            .Where(capability => Provider(engine).Capabilities.HasFlag(capability) && !CapabilityWitnesses.ContainsKey(capability))
+            .ToArray();
 
         Assert.True(
             unwitnessed.Length == 0,
             $"'{engine}' declares {string.Join(", ", unwitnessed)}, which no test in this suite witnesses. " +
-            string.Join(" ", unwitnessed.Select(capability => CoverageGaps.TryGetValue(capability, out var gap)
-                ? $"{capability}: recorded gap - {gap}."
-                : $"{capability}: add a witness and name it in {nameof(CapabilityWitnesses)}.")));
+            $"Add a witness and name it in {nameof(CapabilityWitnesses)}.");
     }
 
     /// <summary>
-    /// A recorded gap does not turn a declared claim into a witnessed one.
+    /// The module flags and the module contract come together: a host that checks one finds the other.
     /// </summary>
     /// <remarks>
-    /// Asserted against a composed declaration rather than a registered provider, because the only
-    /// provider that can declare Modules does so from a process-wide host callback, and setting it
-    /// here would change every other test running in parallel.
+    /// Broiler.JS can also be made to declare both flags by its host, for the host's own module
+    /// integration (<c>BroilerJsEngineProvider.ModuleSupport</c>); nothing in this suite does that.
     /// </remarks>
-    [Fact]
-    public void ADeclaredCapabilityWithOnlyARecordedGapIsAnUnwitnessedClaim()
+    [Theory]
+    [MemberData(nameof(Engines))]
+    public void ARealmHasTheModuleContractExactlyWhenItDeclaresModules(string engine)
     {
-        Assert.Equal(
-            new[] { JsCapabilities.Modules, JsCapabilities.DynamicImport },
-            UnwitnessedClaims(JsCapabilities.Document | JsCapabilities.Modules | JsCapabilities.DynamicImport));
+        using var realm = NewRealm(engine);
 
-        Assert.Empty(UnwitnessedClaims(JsCapabilities.Document | JsCapabilities.GuestEval | JsCapabilities.WorkerRealms | JsCapabilities.StructuredClone));
+        Assert.Equal(realm.Capabilities.HasFlag(JsCapabilities.Modules), realm is IJsModules);
+        Assert.False(
+            realm.Capabilities.HasFlag(JsCapabilities.DynamicImport) && !realm.Capabilities.HasFlag(JsCapabilities.Modules),
+            $"'{engine}' declares DynamicImport, which goes through the map of a realm that declares Modules.");
     }
 
     [Fact]
@@ -478,31 +425,21 @@ public partial class JsealConformanceTests
                 $"{capability} and run any half that needs another capability only where it is declared.");
         }
 
-        // Every single capability is accounted for exactly once: witnessed, or a recorded gap.
+        // Every single capability has a witness, and what a realm without it does is specified, or a reason
+        // recorded why the contract specifies nothing, and never both.
         foreach (var capability in SingleCapabilities())
         {
-            Assert.True(
-                CapabilityWitnesses.ContainsKey(capability) ^ CoverageGaps.ContainsKey(capability),
-                $"{capability} must be either witnessed or recorded as a gap, and not both.");
-        }
-
-        // An undeclared capability outside the gaps has a specified refusal, or a recorded reason why
-        // the contract specifies none, and never both.
-        foreach (var capability in SingleCapabilities().Where(capability => !CoverageGaps.ContainsKey(capability)))
-        {
+            Assert.True(CapabilityWitnesses.ContainsKey(capability), $"{capability} has no witness.");
             Assert.True(
                 CapabilityRefusals.ContainsKey(capability) ^ AbsenceOnly.ContainsKey(capability),
                 $"{capability} must have either a refusal in {nameof(CapabilityRefusals)} or a reason in " +
                 $"{nameof(AbsenceOnly)}, and not both.");
         }
-
-        Assert.DoesNotContain(CapabilityRefusals.Keys, CoverageGaps.ContainsKey);
-        Assert.DoesNotContain(AbsenceOnly.Keys, CoverageGaps.ContainsKey);
     }
 
     /// <summary>
     /// Every registered provider appears, for every capability, in exactly one of the witness rows,
-    /// the refusal rows, the absence-only rows and the recorded-gap rows.
+    /// the refusal rows and the absence-only rows.
     /// </summary>
     /// <remarks>
     /// This is the property a test count cannot show. A provider dropped from a witness's data would
@@ -513,13 +450,8 @@ public partial class JsealConformanceTests
     {
         var refusals = UndeclaredPairs(CapabilityRefusals.ContainsKey).ToHashSet();
         var absences = UndeclaredPairs(AbsenceOnly.ContainsKey).ToHashSet();
-        var gaps = UndeclaredPairs(CoverageGaps.ContainsKey).ToHashSet();
 
         Assert.NotEmpty(JsEngineRegistry.All);
-
-        // A recorded gap has nothing to refuse, so a refusal row for one would report "refused as
-        // the contract requires" for a check that never ran.
-        Assert.DoesNotContain(UndeclaredCapabilities, row => CoverageGaps.ContainsKey((JsCapabilities)row[1]));
 
         foreach (var provider in JsEngineRegistry.All)
         {
@@ -529,12 +461,11 @@ public partial class JsealConformanceTests
                     && EnginesDeclaring(WitnessRequirement(capability)).Any(row => (string)row[0] == provider.Name);
                 var refused = refusals.Contains((provider.Name, capability));
                 var absent = absences.Contains((provider.Name, capability));
-                var gap = gaps.Contains((provider.Name, capability));
 
                 Assert.True(
-                    new[] { witnessed, refused, absent, gap }.Count(kind => kind) == 1,
+                    new[] { witnessed, refused, absent }.Count(kind => kind) == 1,
                     $"'{provider.Name}' / {capability}: witnessed={witnessed}, refused={refused}, " +
-                    $"absent={absent}, gap={gap}. Each capability must be exercised by its witness or " +
+                    $"absent={absent}. Each capability must be exercised by its witness or " +
                     "reported as exactly one kind of unsupported row.");
             }
         }
@@ -622,7 +553,16 @@ public partial class JsealConformanceTests
             Assert.Contains(EnginesDeclaring(WitnessRequirement(capability)), row => (string)row[0] == "broiler-vm");
         }
 
-        // ...and they part at worker realms: Broiler.JS witnesses it, Broiler.VM reports a refusal.
+        // ...and they part at modules, which Broiler.VM witnesses and Broiler.JS refuses...
+        foreach (var capability in new[] { JsCapabilities.Modules, JsCapabilities.DynamicImport })
+        {
+            Assert.Equal(["broiler-vm"], EnginesDeclaring(WitnessRequirement(capability)).Select(row => (string)row[0]));
+            Assert.Contains(
+                UndeclaredCapabilities,
+                row => (string)row[0] == "broiler-js" && (JsCapabilities)row[1] == capability);
+        }
+
+        // ...and at worker realms: Broiler.JS witnesses it, Broiler.VM reports a refusal.
         var workerRows = EnginesDeclaring(WitnessRequirement(JsCapabilities.WorkerRealms)).ToArray();
         Assert.Contains(workerRows, row => (string)row[0] == "broiler-js");
         Assert.DoesNotContain(workerRows, row => (string)row[0] == "broiler-vm");

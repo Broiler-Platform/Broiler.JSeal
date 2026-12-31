@@ -379,6 +379,11 @@ settles nothing and runs no jobs. `main.Key` stays readable and `main.GetNamespa
 A realm without `Modules` must not implement `IJsModules`. A realm with `DynamicImport` but
 without `Modules` is invalid, and a test asserts that combination never occurs.
 
+**Published since I13 (2026-12-31).** Broiler.VM declares both flags and its gate is gone. The witnesses are
+`AModuleGraphIsLoadedLinkedAndEvaluatedThroughTheRealmsMap` and `AGuestImportIsAnsweredByTheRealmsMap`, and a
+provider that declares `Modules` passes every provider-neutral case besides, the walkthroughs, rule 12 and
+rule 13 among them. Broiler.JS keeps its gate and its gaps. The next paragraph is the design's plan as it was.
+
 **Gating until I13.** Each provider gets an `internal` option (for example
 `BroilerJsEngineProvider.EnableModuleContract` and its VM counterpart), reachable only from the
 test assemblies through the existing `InternalsVisibleTo` entries. A provider instance with the
@@ -630,19 +635,18 @@ Still open:
   missing-export and top-level-await-status gaps.
 - The unverified deviations listed above, if they persist.
 
-## I11 and I12 implementation status (Broiler.VM)
+## I11, I12 and I13 implementation status (Broiler.VM)
 
 Adopted 2026-09-23 against the released Broiler.VM `0.1.0-preview.4`, which carries
 `JsHostRealm.LoadModule`, `EvaluateModule`, `TryGetModuleState`, `IJsHostModuleLoader`,
 `CompleteModuleRequest` and `FailModuleRequest` (VM JSD-0024 sections 15 and 20). The adapter was
-prepared earlier against unpublished local candidates and re-created here against the package. **All
-47 provider-neutral module cases pass on broiler-vm with no gap row**, the eleven dynamic-import
-cases included. No provider advertises Modules or DynamicImport; that is I13's.
+prepared earlier against unpublished local candidates and re-created here against the package.
+Published by I13 on 2026-12-31, on `0.1.0-preview.6`: **the provider declares Modules and DynamicImport,
+and all 54 provider-neutral module cases pass on broiler-vm with no gap row.**
 
-**The VM adapter (I11)** is reached through the internal `VmEngineProvider.EnableModuleContract`
-gate, like the Broiler.JS one. A gated realm registers the profile's `ResolveCapability` and a bridge
-that implements `IJsHostModuleLoader`; a realm from the registered provider has neither, so a guest
-`import()` there is still rejected with a `TypeError` (`VmModuleAdapterTests`).
+**The VM adapter (I11)** is part of every realm. A realm registers the profile's `ResolveCapability` and a
+bridge that implements `IJsHostModuleLoader`; until the host opens a map, and once it is disposed, both
+answer that there is no such module, and a guest `import()` is rejected with a `TypeError`.
 
 - **Loading is JSeal's, linking is the VM's.** [The map](../Broiler.JSeal.Vm/VmModuleMap.cs)
   resolves every specifier through the host, loads each key once, and checks each text under the
@@ -663,8 +667,7 @@ that implements `IJsHostModuleLoader`; a realm from the registered provider has 
   its answer from its cycle root, which owns the evaluation promise of every member; and a module
   the language has finished reports `EvaluatingAsync` until the evaluation that finished it has
   delivered its settlement, observed through one reaction attached with `Promise.prototype.then`
-  captured at realm creation. A realm with no intrinsic `then` refuses to evaluate rather than leave
-  a graph `EvaluatingAsync` for good.
+  captured at realm creation.
 - **An import attribute** is a `Resolve`-phase `UnsupportedAttributes` failure naming the specifier.
 - **`Evaluate` answers a promise of the map's**, settled from the realm's own evaluation promise, so that
   disposing the map can reject it (rule 13).
@@ -683,15 +686,15 @@ failures, `SyntaxError` for a parse failure). `AllowDynamicImport = false`, or a
 the host. Module loading does not consult AllowGuestEval. Disposing the map cancels its loads and
 rejects a deferred import with a `TypeError`; disposing the realm settles nothing.
 
-**Not done.** The Modules and DynamicImport witnesses (I13). The referrer of code a promise job runs
-(`p.then(eval)`) is deliberately not pinned by any case: HostEnqueuePromiseJob asks an
-implementation to make the enqueuing script or module active again, which Broiler.VM does and
-Node does not; whether the contract should require it of every provider is an I09/I13 decision.
+**Not pinned.** No case fixes the referrer of code a promise job runs (`p.then(eval)`):
+HostEnqueuePromiseJob asks an implementation to make the enqueuing script or module active again, which
+Broiler.VM does and Node does not. I13 leaves the contract silent on it.
 
 ## Owner decisions pending
 
 - **Proposed, owner decision pending: the future of `BroilerJsEngineProvider.ModuleSupport`.**
-  Recommendation: at I13, derive both flags from a working `IJsModules` implementation and keep the
+  I13 published both flags for Broiler.VM and left Broiler.JS as it was, so this is still open.
+  Recommendation: derive both flags from a working `IJsModules` implementation and keep the
   callback only to narrow them further. A callback that returns true would then no longer be enough
   to advertise either flag, and adopted realms would never advertise them.
   - Impact on Broiler.HtmlBridge: its `JsEngineHosting` sets the callback, and the realms it adopts
@@ -706,4 +709,4 @@ Node does not; whether the contract should require it of every provider is an I0
     3. whether the bridge migration slice above is scheduled before that release or after it.
 - **Resolved: both VM host additions were implemented upstream** (JSD-0024 sections 15, 16 and 20)
   and released in Broiler.VM `0.1.0-preview.4`; the VM adapter adopts them since 2026-09-23 (see
-  [I11 and I12 implementation status](#i11-and-i12-implementation-status-broilervm)).
+  [I11, I12 and I13 implementation status](#i11-i12-and-i13-implementation-status-broilervm)).

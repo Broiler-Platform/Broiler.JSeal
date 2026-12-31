@@ -25,7 +25,7 @@ namespace Broiler.JSeal.Vm;
 /// property read and listener dispatch afterwards happens inside a step already.
 /// </para>
 /// </remarks>
-internal partial class VmRealm : IJsRealm
+internal sealed partial class VmRealm : IJsRealm, IJsModules
 {
     private readonly VmSession _session;
     private readonly VmHostBridge _bridge;

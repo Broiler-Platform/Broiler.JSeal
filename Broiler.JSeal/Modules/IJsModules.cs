@@ -13,10 +13,9 @@ namespace Broiler.JSeal;
 /// than members of <see cref="IJsSource"/>.
 /// </para>
 /// <para>
-/// <b>No registered provider exposes it yet.</b> Until I13 publishes <see cref="JsCapabilities.Modules"/>,
-/// providers reach this interface only through an internal, test-only option, and a realm from a
-/// registered provider never implements it. Adopted realms (<see cref="IJsRealmAdoption"/>) never
-/// implement it, because the engine context they wrap keeps its own resolution rules.
+/// Every realm of Broiler.VM implements it, and none of Broiler.JS does. Adopted realms
+/// (<see cref="IJsRealmAdoption"/>) never do, because the engine context they wrap keeps its own
+/// resolution rules.
 /// </para>
 /// </remarks>
 public interface IJsModules

@@ -23,10 +23,13 @@ public sealed class VmEngineProvider : IJsEngineProvider
     /// <summary>The capabilities available before realm-specific narrowing.</summary>
     /// <remarks>
     /// <para>
-    /// The provider declares Document plus GuestEval and StructuredClone. Creation removes GuestEval
-    /// when disallowed, and BinaryData or StructuredClone when the realm turns out not to have them.
-    /// Modules and DynamicImport are absent; the module contract is reached only through
-    /// <see cref="EnableModuleContract"/> until I13.
+    /// The provider declares Document plus GuestEval, StructuredClone, Modules and DynamicImport. Creation
+    /// removes GuestEval when disallowed, and BinaryData or StructuredClone when the realm turns out not to
+    /// have them.
+    /// </para>
+    /// <para>
+    /// Every realm implements <see cref="IJsModules"/>. One whose host opens no map refuses a guest's
+    /// <c>import()</c> as a module nobody can find.
     /// </para>
     /// <para>
     /// <b>WorkerRealms is absent although both of its halves run (I18).</b> A realm of this provider
@@ -50,6 +53,8 @@ public sealed class VmEngineProvider : IJsEngineProvider
         JsCapabilities.ReentrantHostCalls |
         JsCapabilities.BinaryData |
         JsCapabilities.StructuredClone |
+        JsCapabilities.Modules |
+        JsCapabilities.DynamicImport |
         (EnableWorkerRealms ? JsCapabilities.WorkerRealms : JsCapabilities.None);
 
     /// <summary>
@@ -60,20 +65,6 @@ public sealed class VmEngineProvider : IJsEngineProvider
     /// </summary>
     internal bool EnableWorkerRealms { get; init; }
 
-    /// <summary>
-    /// Builds realms that implement the I09 module contract (<see cref="IJsModules"/>). Internal and
-    /// test-only until I13, like <c>BroilerJsEngineProvider.EnableModuleContract</c>.
-    /// </summary>
-    /// <remarks>
-    /// <b>The registered provider leaves it off, and then nothing changes.</b> A realm built with it
-    /// has a bridge that offers guest <c>import()</c> to the realm's map, and the profile's resolver
-    /// capability registered and answered from that map; one built without it has neither, so a guest
-    /// <c>import()</c> is still refused as a module nobody can find. Neither kind declares
-    /// <see cref="JsCapabilities.Modules"/> or <see cref="JsCapabilities.DynamicImport"/>: I13
-    /// publishes them, and only for the contract behavior the adapter meets.
-    /// </remarks>
-    internal bool EnableModuleContract { get; init; }
-
     /// <summary>The programs of host scripts this provider's realms keep and share.</summary>
     internal VmScriptCache Scripts { get; init; } = VmScriptCache.Shared;
 
@@ -82,9 +73,9 @@ public sealed class VmEngineProvider : IJsEngineProvider
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        var bridge = EnableModuleContract ? new VmModuleHostBridge() : new VmHostBridge();
+        var bridge = new VmHostBridge();
         var sources = new VmSourceProvider(options.AllowGuestEval, Scripts);
-        var session = VmSession.Open(bridge, sources, EnableModuleContract);
+        var session = VmSession.Open(bridge, sources);
 
         var capabilities = options.AllowGuestEval
             ? Capabilities
@@ -109,9 +100,7 @@ public sealed class VmEngineProvider : IJsEngineProvider
         if (!bridge.HasClone)
             capabilities &= ~(JsCapabilities.StructuredClone | JsCapabilities.WorkerRealms);
 
-        return bridge is VmModuleHostBridge moduleBridge
-            ? new VmModuleRealm(session, moduleBridge, sources, options, capabilities, Name)
-            : new VmRealm(session, bridge, sources, options, capabilities, Name);
+        return new VmRealm(session, bridge, sources, options, capabilities, Name);
     }
 
     // One instance, however often and from whichever thread it is registered: a new one per call would

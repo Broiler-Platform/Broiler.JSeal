@@ -99,17 +99,39 @@ void Exercise(IJsEngineProvider provider)
         // VM's function-scope direct eval is a separate V13-V15 roadmap item.
         Require(realm.EvaluateClassicScript("(function(x){ return eval('arguments[0] + x'); })(7)",
             "consumer:eval-arguments").AsNumber == 14, $"{name}: direct eval with arguments");
-        Require((realm.Capabilities & (JsCapabilities.Modules | JsCapabilities.DynamicImport)) == 0,
-            $"{name}: module capabilities require host opt-in");
+        Require((realm.Capabilities & (JsCapabilities.Modules | JsCapabilities.DynamicImport)) == 0
+            && realm is not IJsModules, $"{name}: module capabilities require host opt-in, and no realm has the contract");
     }
 #endif
 
-    // I10: the module contract ships in the contracts package, but no packaged realm implements it
-    // and no provider declares Modules or DynamicImport before I13.
-    Require(typeof(IJsModules).IsInterface && typeof(IJsModuleMap).IsPublic && typeof(JsModuleException).IsPublic
-        && realm is not IJsModules
-        && (provider.Capabilities & (JsCapabilities.Modules | JsCapabilities.DynamicImport)) == 0,
-        $"{name}: module contract types present, no module realm before I13");
+    // I13: a module graph and an import() through the package alone, for a provider that declares them.
+#if CONSUMER_VM || CONSUMER_BOTH
+    if (provider is VmEngineProvider)
+    {
+        var host = new MemoryModules
+        {
+            ["mem:/main"] = "import { x } from 'dep'; export const sum = x + 2; export const late = import('late');",
+            ["mem:/dep"] = "export const x = 40;",
+            ["mem:/late"] = "export const value = 'late';",
+        };
+        using var map = ((IJsModules)realm).OpenModuleMap(host, new JsModuleOptions());
+        var loading = map.LoadAsync("main", JsModuleReferrer.Host(null));
+        host.Run(realm);
+        var main = loading.GetAwaiter().GetResult();
+        main.Evaluate();
+        host.Run(realm);
+        Require((realm.Capabilities & (JsCapabilities.Modules | JsCapabilities.DynamicImport))
+                == (JsCapabilities.Modules | JsCapabilities.DynamicImport)
+            && main.Status == JsModuleStatus.Evaluated
+            && realm.GetProperty(main.GetNamespace(), "sum").AsNumber == 42
+            && map.TryGetModule(new JsModuleKey("mem:/late"), out var late)
+            && realm.GetProperty(late.GetNamespace(), "value").AsString == "late", $"{name}: module graph and import()");
+    }
+#endif
+
+    var entered = false;
+    realm.RunTurn(() => entered = realm.IsEntered && realm.EvaluateHostScript("1 + 1", "consumer:turn").AsNumber == 2);
+    Require(entered && !realm.IsEntered, $"{name}: many operations in one turn");
 
     // I18: structured clone through the package alone - same-realm where StructuredClone is
     // declared, a second realm on a second thread where WorkerRealms is, and the contract's explicit
@@ -188,3 +210,28 @@ static void ExpectDisposed(Action action)
     catch (ObjectDisposedException) { return; }
     throw new InvalidOperationException("Disposed realm accepted work.");
 }
+
+#if CONSUMER_VM || CONSUMER_BOTH
+/// <summary>Modules in memory, and the queue a host runs realm tasks from.</summary>
+sealed class MemoryModules : Dictionary<string, string>, IJsModuleHost
+{
+    private readonly Queue<Action> tasks = new();
+
+    public JsModuleResolution Resolve(in JsModuleRequest request) =>
+        JsModuleResolution.Resolved(new JsModuleKey("mem:/" + request.Specifier));
+
+    public ValueTask<JsModuleSource> LoadAsync(JsModuleKey key, CancellationToken cancellationToken) =>
+        new(new JsModuleSource(this[key.Value]));
+
+    public void QueueRealmTask(Action task) => tasks.Enqueue(task);
+
+    public void Run(IJsRealm realm)
+    {
+        do
+        {
+            while (tasks.TryDequeue(out var task)) task();
+        }
+        while (realm.DrainJobs() != 0 || tasks.Count != 0);
+    }
+}
+#endif

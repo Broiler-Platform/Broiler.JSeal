@@ -41,13 +41,11 @@ public enum JsCapabilities : uint
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The contract types exist since I10, but no provider declares this flag for the contract
-    /// before I13, which publishes it only for the contract behavior a provider actually meets. A
-    /// realm without the flag does not implement <see cref="IJsModules"/> outside the providers'
-    /// internal test gate.
+    /// A provider that declares it keeps every rule of the contract, and its realms implement
+    /// <see cref="IJsModules"/>; a realm without the flag does not. Broiler.VM declares it (I13).
     /// </para>
     /// <para>
-    /// Until an owner decision retires it, the Broiler.JS provider's host-asserted
+    /// Broiler.JS does not: until an owner decision retires it, its host-asserted
     /// <c>BroilerJsEngineProvider.ModuleSupport</c> callback can still set this flag and
     /// <see cref="DynamicImport"/> for the host's own module integration, on realms that do not
     /// implement <see cref="IJsModules"/>. Check for the contract type as well as the flag.
@@ -60,9 +58,8 @@ public enum JsCapabilities : uint
     /// <see cref="Modules"/>.
     /// </summary>
     /// <remarks>
-    /// Routing <c>import()</c> through the map is I12; no provider declares this flag for the
-    /// contract before I13. The host-asserted callback described under <see cref="Modules"/> can
-    /// still set it.
+    /// In a realm without it, and in one whose host has opened no map, an <c>import()</c> rejects with a
+    /// <c>TypeError</c>. The host-asserted callback described under <see cref="Modules"/> can also set it.
     /// </remarks>
     DynamicImport = 1 << 3,
 

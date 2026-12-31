@@ -186,7 +186,7 @@ internal sealed class VmModuleMap : IJsModuleMap
         _disposed = true;
 
         _realm.Sources.Modules = null;
-        ((VmModuleHostBridge)_realm.Bridge).Loader = null;
+        _realm.Bridge.Loader = null;
 
         // Only a host's load has a waiter; a fault nobody observes would be reported as one.
         foreach (var graph in _graphs)
@@ -797,10 +797,6 @@ internal sealed class VmModuleMap : IJsModuleMap
         if (root.Started)
             return;
 
-        // Refused before anything runs: an evaluation whose settlement the map cannot observe would
-        // leave every module of its graph EvaluatingAsync for good.
-        var then = PromiseThen();
-
         var covered = new List<VmModule>();
 
         foreach (var key in Closure(root.Key.Value))
@@ -817,7 +813,7 @@ internal sealed class VmModuleMap : IJsModuleMap
         {
             var promise = realm.EvaluateModule(HandleOf(realm, root));
 
-            Observe(realm, then, promise, (realm, rejected, reason) =>
+            Observe(realm, promise, (realm, rejected, reason) =>
             {
                 // A module whose body asked for its own evaluation is told twice, and is told the same.
                 root.Outcome ??= (rejected, reason);
@@ -852,9 +848,9 @@ internal sealed class VmModuleMap : IJsModuleMap
     /// Attaches a host reaction for each settlement through the captured intrinsic <c>then</c>: whether the
     /// promise was rejected, and with what.
     /// </summary>
-    private static void Observe(JsHostRealm realm, JsHostValue then, JsHostValue promise, Action<JsHostRealm, bool, JsHostValue> settled)
+    private void Observe(JsHostRealm realm, JsHostValue promise, Action<JsHostRealm, bool, JsHostValue> settled)
     {
-        realm.Invoke(then, promise, [Reaction(rejected: false), Reaction(rejected: true)]);
+        realm.Invoke(_realm.Bridge.PromiseThen, promise, [Reaction(rejected: false), Reaction(rejected: true)]);
 
         JsHostValue Reaction(bool rejected) =>
             realm.NewMethod(string.Empty, (JsHostRealm realm, JsHostValue _, ReadOnlySpan<JsHostValue> arguments) =>
@@ -862,22 +858,6 @@ internal sealed class VmModuleMap : IJsModuleMap
                 settled(realm, rejected, arguments.Length != 0 ? arguments[0] : JsHostValue.Undefined);
                 return JsHostValue.Undefined;
             }, 1);
-    }
-
-    /// <summary>The intrinsic <c>Promise.prototype.then</c> captured at realm creation.</summary>
-    /// <exception cref="JsEngineException">The realm has none: the map refuses to start what it cannot observe.</exception>
-    private JsHostValue PromiseThen()
-    {
-        var then = ((VmModuleHostBridge)_realm.Bridge).PromiseThen;
-
-        if (then.Kind is not JsHostValueKind.Function)
-        {
-            throw new JsEngineException(
-                "The realm had no intrinsic Promise.prototype.then when it was created, so the module map cannot observe a " +
-                "module's evaluation; nothing was evaluated.");
-        }
-
-        return then;
     }
 
     /// <summary>Every key reachable from <paramref name="key"/> through recorded resolutions.</summary>

@@ -19,8 +19,15 @@ namespace Broiler.JSeal.Vm;
 /// because a crossing is what asked for the turn; clearing first means an action that itself asks
 /// for a turn - which it cannot, being already in a step - could not re-enter this one.
 /// </para>
+/// <para>
+/// <b>The module loader is on this type from the start</b>, because the profile recognises one only when
+/// the realm is handed over; the map is attached when the host opens it. Before that, and after the map is
+/// disposed, every import is answered <see cref="JsHostModuleLoad.Now"/>: the source provider is asked in
+/// the guest's step, holds no permit for it and answers not found, and the import rejects with a
+/// <c>TypeError</c>.
+/// </para>
 /// </remarks>
-internal class VmHostBridge : IJsHostSurface
+internal sealed class VmHostBridge : IJsHostSurface, IJsHostModuleLoader
 {
     /// <summary>The realm the profile handed over, or null before instantiation completed.</summary>
     internal JsHostRealm? Realm { get; private set; }
@@ -77,6 +84,18 @@ internal class VmHostBridge : IJsHostSurface
     internal JsHostValue ReflectSet { get; private set; }
 
     /// <summary>
+    /// The realm's <c>Promise.prototype.then</c>, taken at the same moment and for the same reason.
+    /// </summary>
+    /// <remarks>
+    /// The module map attaches one reaction to each evaluation promise it starts, to learn that the
+    /// settlement has been delivered. A page that replaced <c>then</c> must not see or intercept those calls.
+    /// </remarks>
+    internal JsHostValue PromiseThen { get; private set; }
+
+    /// <summary>The realm's open module map, or null.</summary>
+    internal VmModuleMap? Loader { get; set; }
+
+    /// <summary>
     /// Whether the realm made an <c>ArrayBuffer</c> and read it back when it was handed over.
     /// </summary>
     /// <remarks>
@@ -113,7 +132,7 @@ internal class VmHostBridge : IJsHostSurface
     /// This runs inside a step the profile opens at instantiation, so the crossing below is legal
     /// here and would not be from anywhere else this class is reachable from.
     /// </remarks>
-    public virtual void OnRealmCreated(JsHostRealm realm)
+    public void OnRealmCreated(JsHostRealm realm)
     {
         Realm = realm;
 
@@ -125,6 +144,7 @@ internal class VmHostBridge : IJsHostSurface
         Proxy = realm.GetProperty(realm.Global, "Proxy");
         Eval = realm.GetProperty(realm.Global, "eval");
         ReflectSet = realm.GetProperty(realm.GetProperty(realm.Global, "Reflect"), "set");
+        PromiseThen = realm.GetProperty(realm.GetProperty(realm.GetProperty(realm.Global, "Promise"), "prototype"), "then");
         HasBinary = Performs(realm, static realm =>
             realm.TryReadArrayBuffer(realm.NewArrayBuffer(default), out _) is JsHostBufferStatus.Copied);
         HasClone = Performs(realm, static realm =>
@@ -143,6 +163,11 @@ internal class VmHostBridge : IJsHostSurface
             return false;
         }
     }
+
+    /// <inheritdoc />
+    /// <remarks>Every import the realm cannot answer from the calling module's own static requests.</remarks>
+    public JsHostModuleLoad OnImport(JsHostRealm realm, JsHostModuleRequest request) =>
+        Loader?.OfferImport(request) ?? JsHostModuleLoad.Now;
 
     /// <inheritdoc />
     public void OnTurn(JsHostRealm realm)

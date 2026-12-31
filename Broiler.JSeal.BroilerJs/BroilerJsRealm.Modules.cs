@@ -15,7 +15,7 @@ namespace Broiler.JSeal.BroilerJs;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Reached only through <see cref="BroilerJsEngineProvider.EnableModuleContract"/> until I13.</b>
+/// <b>Reached only through <see cref="BroilerJsEngineProvider.EnableModuleContract"/>.</b>
 /// A realm built without it has a plain <c>JSContext</c>, no scheduler and no map, and none of this
 /// file runs for it.
 /// </para>

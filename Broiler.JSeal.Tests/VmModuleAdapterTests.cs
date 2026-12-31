@@ -8,30 +8,18 @@ using Host = Broiler.JSeal.Tests.BroilerJsModuleAdapterTests.Host;
 namespace Broiler.JSeal.Tests;
 
 /// <summary>
-/// The Broiler.VM module adapter's own behavior beside the shared contract cases: the gate, the
-/// map's bound, re-entry from the host, what a graph costs, and a realm without the contract.
+/// The Broiler.VM module adapter's own behavior beside the shared contract cases: the map's bound,
+/// re-entry from the host, what a graph costs and how large it may be, and a realm without a map.
 /// </summary>
 /// <remarks>
 /// Engine-specific, like <see cref="BroilerJsModuleAdapterTests"/>, whose in-memory host these share.
 /// The contract itself is asserted by the provider-neutral cases in
-/// <c>JsealConformanceTests.Modules.cs</c>, which run against this adapter through the same gate.
+/// <c>JsealConformanceTests.Modules.cs</c>.
 /// </remarks>
 public class VmModuleAdapterTests
 {
     [Fact]
-    public void ARegisteredProviderNeverBuildsAModuleRealm()
-    {
-        using var realm = new VmEngineProvider().CreateRealm(JsRealmOptions.Default);
-        Assert.False(realm is IJsModules);
-
-        using var gated = new VmEngineProvider { EnableModuleContract = true }.CreateRealm(JsRealmOptions.Default);
-        Assert.True(gated is IJsModules);
-        Assert.False(gated.Capabilities.HasFlag(JsCapabilities.Modules));
-        Assert.False(gated.Capabilities.HasFlag(JsCapabilities.DynamicImport));
-    }
-
-    [Fact]
-    public void AGuestImportInARealmWithoutTheContractRejectsWithATypeError()
+    public void AGuestImportInARealmWithoutAMapRejectsWithATypeError()
     {
         using var realm = new VmEngineProvider().CreateRealm(JsRealmOptions.Default);
         realm.EvaluateHostScript(
@@ -47,7 +35,7 @@ public class VmModuleAdapterTests
     {
         // Every module imports a new one, so the graph never finishes loading by itself.
         var host = new Host { OnLoad = key => $"import * as next from './{key.Value[5..]}x';" };
-        using var realm = new VmEngineProvider { EnableModuleContract = true }.CreateRealm(JsRealmOptions.Default);
+        using var realm = new VmEngineProvider().CreateRealm(JsRealmOptions.Default);
         var map = ((IJsModules)realm).OpenModuleMap(host, new JsModuleOptions { MaxModules = 5 });
 
         var failure = await Assert.ThrowsAsync<JsModuleException>(() => host.Load(realm, map, "./m"));
@@ -75,7 +63,7 @@ public class VmModuleAdapterTests
     }
 
     [Fact]
-    public async Task ARealmOpensAtMostOneMapAndARealmWithoutTheGateHasNone()
+    public async Task ARealmOpensAtMostOneMapAndEachRealmItsOwn()
     {
         var host = new Host();
         using var realm = ModuleRealm(out _, host);
@@ -217,7 +205,7 @@ public class VmModuleAdapterTests
 
     private static IJsRealm ModuleRealm(out IJsModuleMap map, Host host)
     {
-        var realm = new VmEngineProvider { EnableModuleContract = true }.CreateRealm(JsRealmOptions.Default);
+        var realm = new VmEngineProvider().CreateRealm(JsRealmOptions.Default);
         map = ((IJsModules)realm).OpenModuleMap(host, new JsModuleOptions());
         return realm;
     }

@@ -309,7 +309,7 @@ external browser. Flag values are public contract and are pinned by a test; a ne
 | BinaryData | Yes; SharedArrayBuffer excluded from byte reads | Yes; creation checks binary intrinsics |
 | StructuredClone | Yes | Yes (I18); creation checks one clone at handover |
 | WorkerRealms | Yes, including structured clone transfer | No; a transfer carrier is single-use (I18) |
-| Modules, DynamicImport | Only when ModuleSupport returns true | No |
+| Modules, DynamicImport | Only when ModuleSupport returns true, and then not the contract below | Yes (I13) |
 
 The [JS provider](../Broiler.JSeal.BroilerJs/BroilerJsEngineProvider.cs) treats a missing, false or
 throwing ModuleSupport callback as unsupported. Its Modules package also supplies ordinary arguments
@@ -318,15 +318,29 @@ module integration, not the JSEAL module contract below.
 
 ### Modules
 
-The optional module contract designed by I09 exists since I10: `IJsModules`, `IJsModuleHost`,
-`IJsModuleMap`, `IJsModule` and their value types, in the contracts assembly with no new references.
-No provider advertises Modules or DynamicImport for the contract yet (the host-asserted ModuleSupport
-callback above is separate), and no realm from a registered provider or from adoption implements
-`IJsModules`. The Broiler.JS adapter is reached only through an internal, test-only provider option
-until I13. It runs static graphs through the engine's own module loader, compiles module code strict,
-and refuses, at link time and with the reason, the graphs it can see the pinned engine would run
-wrongly, including every module that contains `import()`; the VM adapter is I11. [The module contract design](jseal.modules.md#i10-implementation-status) records what
-the adapter does, each refusal, and the remaining gaps.
+The optional module contract designed by I09 is `IJsModules`, `IJsModuleHost`, `IJsModuleMap`,
+`IJsModule` and their value types. **Every Broiler.VM realm implements it**, and the provider declares
+Modules and DynamicImport (I13): a host opens the realm's one map, resolves and loads what the map asks
+for, and evaluates what it answers.
+
+```csharp
+var map = ((IJsModules)realm).OpenModuleMap(host, new JsModuleOptions());
+var loading = map.LoadAsync("./main.js", JsModuleReferrer.Host(null));
+// ... the host runs its queue: realm tasks and jobs, until both are empty ...
+var main = await loading;          // linked, not evaluated
+var done = main.Evaluate();        // a promise of the realm, settled by DrainJobs
+```
+
+In a realm whose host opens no map, a guest's `import()` rejects with a `TypeError`. A map answers for
+what it has in hand: disposing it rejects every import and evaluation promise it had not settled.
+
+Broiler.JS declares neither flag for the contract (the host-asserted ModuleSupport callback above is
+separate), and no realm from its registered provider or from adoption implements `IJsModules`. Its
+adapter is reached only through an internal, test-only provider option. It runs static graphs through
+the engine's own module loader, compiles module code strict, and refuses, at link time and with the
+reason, the graphs it can see the pinned engine would run wrongly, including every module that contains
+`import()`. [The module contract design](jseal.modules.md) holds the rules, what each adapter does, each
+refusal, and the remaining gaps.
 
 ### Capability coverage
 
@@ -340,34 +354,34 @@ accounts for every single flag, for every registered provider:
 - **Refusal.** Each flag a provider does not declare that gates a contract member gets its own row of
   `AnUndeclaredCapabilityIsAnExplicitRefusalNotAPass`. That row asserts the realm lacks the flag and
   calls the gated member, which must throw JsCapabilityUnavailableException, the contract's documented
-  rule and nothing more. Test reports therefore list each refusal by provider and flag. A refusal is
-  never counted as a witness. Only the WorkerRealms refusal (broiler-vm) runs
-  today; the other specified refusals are checked only for existence until a provider without the
-  flag is registered.
+  rule and nothing more. The module flags gate no member: a realm without Modules does not implement
+  `IJsModules`, and an `import()` in one without DynamicImport rejects. Test reports therefore list each
+  refusal by provider and flag. A refusal is never counted as a witness. The refusals that run today are
+  WorkerRealms (broiler-vm) and the two module flags (broiler-js); the other specified refusals are
+  checked only for existence until a provider without the flag is registered.
 - **Absence only.** GlobalIsVariableScope and ReentrantHostCalls gate no member, and the contract does
   not say what an engine without them does. Their rows,
   `AnUndeclaredCapabilityWithNoGatedMemberIsOnlyAbsent`, assert only that the realm does not declare
   them. No registered provider produces one.
-- **Gap.** Modules and DynamicImport have no witness yet. The module API is designed in I09
-  ([the module contract design](jseal.modules.md)) and exists since I10; its provider-neutral cases
-  run through the providers' internal gate, and I13 turns them into these witnesses. Until then, a
-  provider declaring either flag fails the suite. A provider that does not declare them gets a row of
-  `AnUndeclaredCapabilityWithNoContractIsARecordedGap`, never a refusal row, and the two missing
-  witnesses appear in every run as skipped tests (`TheModulesWitnessIsNotExercisedUntilI13`,
-  `TheDynamicImportWitnessIsNotExercisedUntilI13`).
 
-A kind with no row in a build (for example refusals in Release, where broiler-js declares every flag
-but the gaps) reports one placeholder row, `(no registered provider lacks one)`, which asserts that
-the kind really is empty; xUnit 2 fails a theory with no data.
+A kind with no row in a build (for example absence only) reports one placeholder row,
+`(no registered provider lacks one)`, which asserts that the kind really is empty; xUnit fails a theory
+with no data. In Release the module witnesses have no rows, because no registered provider declares the
+flags, and are reported as skipped.
+
+The module flags' two witnesses are the shortest path through the contract. A provider that declares
+Modules also passes every provider-neutral case of it
+([JsealConformanceTests.Modules.cs](../Broiler.JSeal.Tests/JsealConformanceTests.Modules.cs)); an adapter
+with a gap cannot declare the flag.
 
 Meta-tests resolve witness names by reflection and check that each witness takes rows from its own
 flag, requiring at most HostScriptSource besides it, so a provider that declares a flag without some
 unrelated one is still witnessed. They also check that every provider/flag pair is witnessed,
-refused, absent-only or a recorded gap, exactly once. A removed
+refused or absent-only, exactly once. A removed
 witness, a renamed witness or a provider dropped from witness rows fails the suite. In Release-VM,
 the suite checks registered identities rather than a count: both broiler-js and broiler-vm run the
-Document witnesses and StructuredClone; broiler-js witnesses WorkerRealms; broiler-vm reports one
-refusal, WorkerRealms. Release registers only broiler-js. These checks inventory capability claims. They do not
+Document witnesses and StructuredClone; broiler-js witnesses WorkerRealms, which broiler-vm refuses;
+broiler-vm witnesses the module flags, which broiler-js refuses. Release registers only broiler-js. These checks inventory capability claims. They do not
 prove complete engine semantics.
 
 **Same-realm structured clone (StructuredClone, I18).** J18 decided that same-realm cloning needs its
