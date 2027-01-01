@@ -103,6 +103,9 @@ public sealed class VmEngineProvider : IJsEngineProvider
     /// <summary>How many instructions one entry into a realm may run; a test has less patience than a page.</summary>
     internal ulong InstructionsPerEntry { get; init; } = VmAllowances.InstructionsPerEntry;
 
+    /// <summary>The zone that is local time in this provider's realms; the one the process is in, but for a test.</summary>
+    internal TimeZoneInfo? TimeZone { get; init; }
+
     /// <inheritdoc />
     public IJsRealm CreateRealm(JsRealmOptions options)
     {
@@ -111,7 +114,8 @@ public sealed class VmEngineProvider : IJsEngineProvider
         var bridge = options.JobContexts is { } contexts ? new VmJobContextBridge(contexts) : new VmHostBridge();
         var form = Form;
         var sources = new VmSourceProvider(form, options.AllowGuestEval, Scripts ?? form.Scripts);
-        var session = VmSession.Open(bridge, sources, InstructionsPerEntry);
+        var zone = VmLocalTimeZone.Of(TimeZone ?? TimeZoneInfo.Local, DateTimeOffset.UtcNow);
+        var session = VmSession.Open(bridge, sources, InstructionsPerEntry, zone);
 
         var capabilities = options.AllowGuestEval
             ? Capabilities

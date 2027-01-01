@@ -37,11 +37,11 @@ the chunked transfer and the deletion `Proxy` are gone; a `Proxy` remains only f
 `0.1.0-preview.6`: Modules and DynamicImport (I13's VM half) and WorkerRealms (I18) are published and their
 test gates gone. A VM realm has Intl and Temporal and none of the profile's shell globals, a host script is
 compiled once per process, and `IJsRealm.RunTurn` lets a host make one entry of many operations. With
-`0.1.0-preview.7`, the pin since: realms run as machine code, also in a Native AOT application, or
-interpreted where a process may run none; every entry into a realm has an allowance of its own, and a host
-is told when one ends the realm (`JsEngineException.RealmEnded`); and a host says which of its contexts a
-guest's job runs in (`JobContexts`). Open in JSeal: Broiler.JS's module gaps with the `ModuleSupport`
-decision, and I19.
+`0.1.0-preview.7`: realms run as machine code, also in a Native AOT application, or interpreted where a
+process may run none; every entry into a realm has an allowance of its own, and a host is told when one ends
+the realm (`JsEngineException.RealmEnded`); and a host says which of its contexts a guest's job runs in
+(`JobContexts`). With `0.1.0-preview.8`, the pin since, a realm's local time is the process's. Open in JSeal:
+Broiler.JS's module gaps with the `ModuleSupport` decision, and I19.
 
 Found on the way, and for Broiler.VM to solve before a browser relies on it:
 
@@ -54,8 +54,8 @@ Found on the way, and for Broiler.VM to solve before a browser relies on it:
 - **A new `import()` root keeps its own copy of every module it shares with others.** A page that loads its
   parts one by one, all sharing 190 KB of source, holds 9 MB more for each. A program that could name a
   module the realm has and what it exports, without its text, would end that.
-- **A realm's local time is UTC and its default locale `en-US`**, whatever the user's are; a composition
-  cannot state either (VM JSD-0053 section 7).
+- **A realm's default locale is `en-US`**, whatever the user's is; a composition cannot state another (VM
+  JSD-0094 section 2).
 - **Loops inside built-in functions are charged too little.** An entry's ten billion last
   `Array.prototype.reverse` over a length of 2^53 half an hour.
 
