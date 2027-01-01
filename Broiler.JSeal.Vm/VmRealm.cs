@@ -258,7 +258,7 @@ internal sealed partial class VmRealm : IJsRealm, IJsModules
         }
         catch (JsHostThrowException thrown)
         {
-            throw new JsEngineException(thrown.Message, VmMarshal.Wrap(thrown.Thrown), thrown);
+            throw new JsEngineException(VmThrow.TextOf(thrown), VmMarshal.Wrap(thrown.Thrown), thrown);
         }
         catch (JsHostSurfaceException refusal)
         {

@@ -112,7 +112,7 @@ internal partial class VmRealm
             {
                 var failure = MayMiscountLines(source) ? null : _sources.RequestedFailure;
 
-                throw new JsEngineException(thrown.Message, VmMarshal.Wrap(thrown.Thrown), thrown)
+                throw new JsEngineException(VmThrow.TextOf(thrown), VmMarshal.Wrap(thrown.Thrown), thrown)
                 {
                     SourceLabel = sourceLabel,
                     SourceLine = failure?.Line,

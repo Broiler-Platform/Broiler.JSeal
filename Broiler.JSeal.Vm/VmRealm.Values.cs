@@ -200,9 +200,9 @@ internal partial class VmRealm
             }
             catch (JsEngineException raised) when (!raised.Thrown.IsMissing)
             {
-                // Preserve the thrown value so guest code can catch it. The VM constructs its
-                // own exception; ordinary host failures pass through this adapter unchanged.
-                throw realm.Throw(VmMarshal.Unwrap(raised.Thrown));
+                // Preserve the thrown value so guest code can catch it, and its text for the host if
+                // none does. Ordinary host failures pass through this adapter unchanged.
+                throw VmThrow.ToGuest(realm, raised);
             }
             finally
             {

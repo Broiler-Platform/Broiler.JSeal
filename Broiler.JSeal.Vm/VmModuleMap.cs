@@ -670,7 +670,7 @@ internal sealed class VmModuleMap : IJsModuleMap
         }
         catch (JsHostThrowException thrown)
         {
-            throw new JsEngineException(thrown.Message, VmMarshal.Wrap(thrown.Thrown), thrown)
+            throw new JsEngineException(VmThrow.TextOf(thrown), VmMarshal.Wrap(thrown.Thrown), thrown)
             {
                 SourceLabel = _sources[key].Label,
             };
