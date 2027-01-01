@@ -1,4 +1,6 @@
-﻿using Broiler.JavaScript.BuiltIns.Function;
+﻿using System.Runtime.CompilerServices;
+
+using Broiler.JavaScript.BuiltIns.Function;
 using Broiler.JavaScript.BuiltIns.String;
 using Broiler.JavaScript.Engine;
 using Broiler.JavaScript.Engine.Core;
@@ -86,14 +88,17 @@ internal partial class BroilerJsRealm
     {
         using var scope = Enter();
 
-        return kind switch
+        var (exception, name) = kind switch
         {
-            JsErrorKind.TypeError => JSEngine.NewTypeError(message),
-            JsErrorKind.RangeError => JSEngine.NewRangeError(message),
-            JsErrorKind.SyntaxError => JSEngine.NewSyntaxError(message),
-            JsErrorKind.ReferenceError => JSEngine.NewReferenceError(message),
-            _ => JSEngine.NewError(message),
+            JsErrorKind.TypeError => (JSEngine.NewTypeError(message), "TypeError"),
+            JsErrorKind.RangeError => (JSEngine.NewRangeError(message), "RangeError"),
+            JsErrorKind.SyntaxError => (JSEngine.NewSyntaxError(message), "SyntaxError"),
+            JsErrorKind.ReferenceError => (JSEngine.NewReferenceError(message), "ReferenceError"),
+            _ => (JSEngine.NewError(message), "Error"),
         };
+
+        // The engine keeps this exception with the error, and throws it again when a script does.
+        return Raised(exception, name, message, reused: true);
     }
 
     /// <summary>
@@ -124,10 +129,50 @@ internal partial class BroilerJsRealm
             var error = constructor.CreateInstance(
                 new Arguments(constructor, new JSString(message), new JSString(name)));
 
-            return new JSException(error);
+            // A script that catches the error and throws it again has the engine use another exception.
+            return Raised(new JSException(error), name ?? "Error", message, reused: false);
         }
 
         return new JSException(new JSString($"DOMException: {message} ({name})"));
+    }
+
+    /// <summary>
+    /// The engine's exception for each error host code raised, with what the host gets to read if no script
+    /// catches the error.
+    /// </summary>
+    private static readonly ConditionalWeakTable<JSException, HostError> HostErrors = new();
+
+    /// <param name="Text">The error's name and message, as they were raised.</param>
+    /// <param name="Message">
+    /// What the error's <c>message</c> must still be for <paramref name="Text"/> to hold, or null where the
+    /// exception cannot come back from a script that had the error in hand.
+    /// </param>
+    private sealed record HostError(string Text, string? Message);
+
+    private static JSException Raised(JSException exception, string name, string? message, bool reused)
+    {
+        var detail = message ?? string.Empty;
+
+        HostErrors.Add(exception, new HostError(detail.Length == 0 ? name : name + ": " + detail, reused ? detail : null));
+        return exception;
+    }
+
+    /// <summary>What an exception that reached the host says.</summary>
+    /// <remarks>
+    /// The engine gives an error's <c>message</c> alone, whoever threw it. An error a script threw is left that
+    /// way, and so is one of the host's that a script caught, changed and threw again. The name of a host's
+    /// error is the one it was raised with: reading it from the error could run the page's code.
+    /// </remarks>
+    private static string MessageOf(JSException engineException)
+    {
+        if (!HostErrors.TryGetValue(engineException, out var raised))
+            return engineException.Message;
+
+        if (raised.Message is null)
+            return raised.Text;
+
+        var message = engineException.Message;
+        return message == raised.Message ? raised.Text : message;
     }
 
     /// <summary>
@@ -168,7 +213,7 @@ internal partial class BroilerJsRealm
     {
         var trace = engineException.JSStackTrace?.ToString();
 
-        return new(engineException.Message, BroilerJsMarshal.Wrap(engineException.Error), engineException)
+        return new(MessageOf(engineException), BroilerJsMarshal.Wrap(engineException.Error), engineException)
         {
             ScriptStackTrace = trace,
             SourceLabel = sourceLabel,
