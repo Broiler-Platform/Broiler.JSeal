@@ -84,7 +84,9 @@ The negative controls run for the `Both` consumer as well.
 
 Reports and successful restore graphs are retained under `test-results/package-consumer/<run-id>`.
 Use `-OutputDirectory <new-directory>` to choose a location; an existing directory is refused.
-Temporary workspaces are removed on success or failure unless `-KeepWorkspace` is supplied.
+Temporary workspaces are removed on success or failure unless `-KeepWorkspace` is supplied. Windows
+deletes no file that a process still has loaded; the script then waits up to half a minute, names what
+is running, and fails if the workspace is still there.
 CI runs the script on Windows and Linux and uploads the diagnostics even when a step fails.
 
 ## J19: version gate

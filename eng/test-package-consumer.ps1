@@ -27,6 +27,7 @@ if ($CandidateFeed) {
 }
 $gateScript = Join-Path $PSScriptRoot 'package-gate.mjs'
 $runId = [guid]::NewGuid().ToString('N')
+$started = Get-Date
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $repoRoot "test-results/package-consumer/$runId" }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Use a new output directory to preserve earlier results.' }
@@ -418,6 +419,28 @@ finally {
         if ($target.Parent.FullName -ne [IO.Path]::TrimEndingDirectorySeparator($tempRoot) -or $target.Name -ne "jseal-package-consumer-$runId") {
             throw "Refusing to clean unexpected workspace: $workspace"
         }
-        Remove-Item -LiteralPath $target.FullName -Recurse -Force
+        # Windows deletes no file that a process still has loaded, and the Native AOT publish loads a library from
+        # this folder. Whatever holds it gets half a minute to end, and what runs by then is named.
+        for ($attempt = 1; ; $attempt++) {
+            try { Remove-Item -LiteralPath $target.FullName -Recurse -Force; break }
+            catch {
+                $failure = $_
+                if ($attempt -in 1, 30) {
+                    Write-Host "J02: cannot remove the workspace yet, attempt $attempt. $($failure.Exception.Message) Running now:"
+                    foreach ($process in Get-Process) {
+                        try {
+                            if ($process.StartTime -ge $started -or $process.ProcessName -match '^(dotnet|MSBuild|VBCSCompiler)$') {
+                                Write-Host "J02:   $($process.Id) $($process.ProcessName), $($process.StartTime.ToString('HH:mm:ss')): $($process.CommandLine)"
+                            }
+                        } catch { }
+                    }
+                }
+                # Temporary, to find out on Windows what holds the library: gone after this, it was a build server.
+                if ($attempt -eq 10) { Write-Host "J02: shutting the build servers down. $(dotnet build-server shutdown 2>&1)" }
+                if ($attempt -eq 30) { throw $failure }
+                Start-Sleep -Seconds 1
+            }
+        }
+        if ($attempt -gt 1) { Write-Host "J02: workspace removed at attempt $attempt" }
     }
 }
