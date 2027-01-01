@@ -1,4 +1,5 @@
 ﻿using Broiler.VM.Profile.JavaScript;
+using Broiler.VM.Profile.JavaScript.Compiler;
 
 namespace Broiler.JSeal.Vm;
 
@@ -78,6 +79,11 @@ internal partial class VmRealm
     /// directive. Text in which the front end may lose a line reports no position at all. The pinned
     /// VM supplies no guest stack, so no frames or run-time positions are reported.
     /// </para>
+    /// <para>
+    /// <b>The reason for that refusal is in the exception's message and not in the value thrown.</b>
+    /// The VM's <c>SyntaxError</c> says only that the text was refused, and that object is what a page
+    /// catches when a host function it called evaluates broken text; it is passed on as it is.
+    /// </para>
     /// </remarks>
     private JsValue Evaluate(string source, string label, SourceKind kind)
     {
@@ -110,17 +116,36 @@ internal partial class VmRealm
             }
             catch (JsHostThrowException thrown)
             {
-                var failure = MayMiscountLines(source) ? null : _sources.RequestedFailure;
+                var failure = _sources.RequestedFailure;
+                var placed = MayMiscountLines(source) ? null : failure;
+                var text = VmThrow.TextOf(thrown);
+                var message = failure is null
+                    ? text
+                    : $"{text}: {Reason(failure, withPosition: placed is not null)}";
 
-                throw new JsEngineException(VmThrow.TextOf(thrown), VmMarshal.Wrap(thrown.Thrown), thrown)
+                throw new JsEngineException(message, VmMarshal.Wrap(thrown.Thrown), thrown)
                 {
                     SourceLabel = sourceLabel,
-                    SourceLine = failure?.Line,
-                    SourceColumn = failure?.Column,
+                    SourceLine = placed?.Line,
+                    SourceColumn = placed?.Column,
                 };
             }
         });
     }
+
+    /// <summary>
+    /// The front end's reason for refusing a text, in the form a refused module's message has it, or
+    /// that form without its position.
+    /// </summary>
+    /// <remarks>
+    /// The diagnostic of a named script renders with the name, which the message already gives. No
+    /// diagnostic of a script puts a position into its own <c>Message</c>, so leaving out the line and
+    /// column leaves out every position.
+    /// </remarks>
+    private static string Reason(SliceSourceDiagnostic failure, bool withPosition) =>
+        withPosition
+            ? (failure with { SourceName = string.Empty }).ToString()
+            : $"{(int)failure.Code}:{failure.Code}: {failure.Message}";
 
     /// <summary>Which evaluation a host API asked for.</summary>
     internal enum SourceKind

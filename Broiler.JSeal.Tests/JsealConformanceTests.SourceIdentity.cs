@@ -121,6 +121,112 @@ public partial class JsealConformanceTests
         }
     }
 
+    /// <summary>The registered forms of Broiler.VM, whose message text the next tests pin.</summary>
+    public static IEnumerable<object[]> VmEngines => Engines.Where(row => IsVm((string)row[0]));
+
+    /// <summary>What Broiler.VM's front end says of the <c>;</c> in <c>var x = ;</c>.</summary>
+    private const string NoSemicolonHere = "the grammar admits no `;` at this point";
+
+    /// <summary>
+    /// The host's message for a broken script names the reason and the position, and the label once;
+    /// the value the realm threw says only that the text was refused.
+    /// </summary>
+    [Theory(SkipTestWithoutData = true)]
+    [MemberData(nameof(VmEngines))]
+    public void ABrokenScriptsMessageNamesTheReason(string engine)
+    {
+        foreach (var strict in new[] { false, true })
+        {
+            using var realm = NewRealm(engine, new JsRealmOptions { ForceStrictMode = strict });
+
+            foreach (var (member, evaluate) in SourceMembers)
+            foreach (var (source, position) in new[] { ("var x = ;", "1:9"), ("1;\n\n  var x = ;", "3:11") })
+            {
+                var label = $"test:reason-{member}";
+                var failure = Assert.Throws<JsEngineException>(() => evaluate(realm, source, label));
+                var refusal = member == "dynamic"
+                    ? "the evaluated source is not a program this profile admits"
+                    : $"the host script {label} is not a program this profile admits";
+
+                Assert.Equal(refusal, realm.GetProperty(failure.Thrown, "message").AsString);
+                Assert.Equal(
+                    $"SyntaxError: {refusal}: 2101:UnexpectedToken at {position}: {NoSemicolonHere}",
+                    failure.Message);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Where the front end may have lost a line, the message keeps the reason and names no position.
+    /// </summary>
+    [Theory(SkipTestWithoutData = true)]
+    [MemberData(nameof(VmEngines))]
+    public void AReasonNamesNoPositionWhereTheLineMayBeWrong(string engine)
+    {
+        using var realm = NewRealm(engine);
+
+        foreach (var (member, evaluate) in SourceMembers)
+        {
+            var failure = Assert.Throws<JsEngineException>(
+                () => evaluate(realm, "`a\\\nb`;\n var x = ;", "test:continued-template"));
+
+            Assert.Equal((member, (int?)null, (int?)null), (member, failure.SourceLine, failure.SourceColumn));
+            Assert.EndsWith($" admits: 2101:UnexpectedToken: {NoSemicolonHere}", failure.Message);
+            Assert.DoesNotMatch("[0-9]:[0-9]", failure.Message);
+        }
+    }
+
+    /// <summary>A broken module and a broken classic script of the same text give the same reason.</summary>
+    [Theory(SkipTestWithoutData = true)]
+    [MemberData(nameof(VmEngines))]
+    public async Task ABrokenModuleAndABrokenScriptGiveTheSameReason(string engine)
+    {
+        const string source = "var x = ;";
+        var host = new MemoryModuleHost().With("broken", source);
+        var (realm, map, _) = OpenModules(Provider(engine), host);
+        using var owned = realm;
+
+        var loading = map.LoadAsync("./broken", JsModuleReferrer.Host(null), TestContext.Current.CancellationToken);
+        RunUntilIdle(realm, host);
+        var failure = await Assert.ThrowsAsync<JsModuleException>(async () => await loading);
+        var module = Assert.IsType<JsEngineException>(failure.InnerException);
+        var script = Assert.Throws<JsEngineException>(() => realm.EvaluateClassicScript(source, "test:script"));
+
+        const string reason = $" admits: 2101:UnexpectedToken at 1:9: {NoSemicolonHere}";
+        Assert.EndsWith(reason, module.Message);
+        Assert.EndsWith(reason, script.Message);
+        Assert.Equal((module.SourceLine, module.SourceColumn), (script.SourceLine, script.SourceColumn));
+    }
+
+    /// <summary>
+    /// No page sees the reason: not from its own <c>eval</c> or <c>Function</c>, and not from a host
+    /// function that evaluates broken text while the page's call to it is running.
+    /// </summary>
+    [Theory(SkipTestWithoutData = true)]
+    [MemberData(nameof(VmEngines))]
+    public void ThePageIsNotToldTheReason(string engine)
+    {
+        using var realm = NewRealm(engine);
+        realm.SetProperty(realm.Global, "load", realm.NewMethod(
+            "load", (in JsCall _) => realm.EvaluateClassicScript("var x = ;", "test:loaded")));
+        realm.EvaluateClassicScript(
+            "function seen(run) { try { run(); return 'nothing'; } catch (e) { return String(e) + '|' + Object.getOwnPropertyNames(e); } }",
+            "test:page");
+
+        const string evaluated = "SyntaxError: the evaluated source is not a program this profile admits|";
+        Assert.StartsWith(evaluated, Eval(realm, "seen(() => eval('var x = ;'))"));
+        Assert.StartsWith(evaluated, Eval(realm, "seen(() => (0, eval)('var x = ;'))"));
+        Assert.StartsWith(evaluated, Eval(realm, "seen(() => new Function('var x = ;'))"));
+        Assert.StartsWith(
+            "SyntaxError: the host script test:loaded is not a program this profile admits|",
+            Eval(realm, "seen(load)"));
+
+        // Uncaught, the error of the page's own text still says nothing about the host's.
+        var nested = Assert.Throws<JsEngineException>(
+            () => realm.EvaluateClassicScript("1;\n(0, eval)('var x = ;');", "test:nested"));
+        Assert.Equal("SyntaxError: the evaluated source is not a program this profile admits", nested.Message);
+    }
+
     /// <summary>
     /// A run-time throw is attributed to the evaluation it escaped from, with no invented line.
     /// </summary>
