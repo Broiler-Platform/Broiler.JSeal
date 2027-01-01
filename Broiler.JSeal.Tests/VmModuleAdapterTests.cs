@@ -114,6 +114,97 @@ public class VmModuleAdapterTests
         Assert.True(leaf.GetNamespace() == leaf.GetNamespace());
     }
 
+    /// <summary>
+    /// The realm keeps every program it was given for good, so it is given a graph once: neither importing a
+    /// module again nor asking for one of its dependencies brings the graph a second time.
+    /// </summary>
+    /// <remarks>
+    /// A click handler that imports its dialog did, and ten clicks held ten copies of everything under it.
+    /// </remarks>
+    [Fact]
+    public async Task AGraphIsHandedToTheRealmOnce()
+    {
+        var host = new Host
+        {
+            ["mem:/vendor"] = string.Concat(Enumerable.Range(0, 400).Select(n => $"export function f{n}(a, b) {{ return a * {n} + b; }}\n")),
+            ["mem:/dialog"] = "import { f3 } from './vendor'; export const shown = f3(2, 1);",
+            ["mem:/main"] = "export const open = () => import('./dialog');",
+        };
+        using var realm = ModuleRealm(out var map, host);
+        var main = await host.Load(realm, map, "./main");
+        main.Evaluate();
+        host.RunUntilIdle(realm);
+        var open = realm.GetProperty(main.GetNamespace(), "open");
+        var sources = ((VmRealm)realm).Sources;
+
+        long BytesFor(Action asking)
+        {
+            var before = sources.ModuleBytes;
+            asking();
+            host.RunUntilIdle(realm);
+            return sources.ModuleBytes - before;
+        }
+
+        var graph = BytesFor(() => realm.Invoke(open, JsValue.Undefined));
+        Assert.InRange(graph, 20_000, long.MaxValue);
+        Assert.InRange(BytesFor(() => { for (var i = 0; i < 10; i++) realm.Invoke(open, JsValue.Undefined); }), 1, graph / 2);
+
+        Assert.True(map.TryGetModule(new JsModuleKey("mem:/dialog"), out var dialog));
+        Assert.Equal(JsModuleStatus.Evaluated, dialog.Status);
+        Assert.Equal(7d, realm.GetProperty(dialog.GetNamespace(), "shown").AsNumber);
+        Assert.True(map.TryGetModule(new JsModuleKey("mem:/vendor"), out var vendor));
+        Assert.InRange(BytesFor(() => { vendor.Evaluate(); vendor.GetNamespace(); }), 1, graph / 10);
+    }
+
+    /// <summary>
+    /// The promise of an evaluation settles when a drain is over, so a drain that a throwing job cut short still
+    /// has something to do, and says so.
+    /// </summary>
+    [Fact]
+    public async Task AnEvaluationThatFinishedIsPendingUntilADrainHasSettledIt()
+    {
+        var host = new Host { ["mem:/main"] = "export {};" };
+        using var realm = ModuleRealm(out var map, host);
+        var main = await host.Load(realm, map, "./main");
+        Assert.False(realm.HasPendingJobs);
+        var evaluated = main.Evaluate();
+        realm.SetProperty(realm.Global, "evaluated", evaluated);
+        realm.EvaluateHostScript("evaluated.then(() => { globalThis.told = true; });", "test:pending");
+        realm.EnqueueJob(() => throw new InvalidOperationException("a job of the host's"));
+
+        Assert.True(realm.HasPendingJobs);
+        Assert.ThrowsAny<Exception>(() => realm.DrainJobs());
+        Assert.True(realm.HasPendingJobs);
+        Assert.Equal(JsModuleStatus.EvaluatingAsync, main.Status);
+
+        Assert.Equal(1, realm.DrainJobs());
+        Assert.False(realm.HasPendingJobs);
+        Assert.Equal(JsModuleStatus.Evaluated, main.Status);
+        Assert.True(realm.GetProperty(realm.Global, "told").AsBoolean);
+    }
+
+    /// <summary>A dependency nobody asked about says that it has finished, whatever its importer still waits for.</summary>
+    [Fact]
+    public async Task ADependencyNeedsNoPromiseToSayThatItFinished()
+    {
+        var host = new Host
+        {
+            ["mem:/util"] = "export const x = 1;",
+            ["mem:/slow"] = "await null; export const y = 2;",
+            ["mem:/main"] = "import './util'; import './slow'; await new Promise(() => {}); export {};",
+        };
+        using var realm = ModuleRealm(out var map, host);
+        var main = await host.Load(realm, map, "./main");
+        main.Evaluate();
+
+        string Statuses() => string.Join(", ", new[] { "util", "slow", "main" }.Select(name =>
+            map.TryGetModule(new JsModuleKey("mem:/" + name), out var module) ? $"{name} {module.Status}" : name + " is missing"));
+
+        Assert.Equal("util Evaluated, slow EvaluatingAsync, main EvaluatingAsync", Statuses());
+        host.RunUntilIdle(realm);
+        Assert.Equal("util Evaluated, slow Evaluated, main EvaluatingAsync", Statuses());
+    }
+
     /// <summary>A host that asks a module for its namespace from <c>Resolve</c> is refused, linked or not.</summary>
     [Fact]
     public async Task ANamespaceIsRefusedWhileTheHostIsResolving()

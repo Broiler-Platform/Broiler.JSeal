@@ -161,6 +161,120 @@ public partial class JsealConformanceTests
         Assert.Equal(("rejected", thrown), Settlement(realm, host, promise));
     }
 
+    private static async Task AModuleThatFinishedSaysSoWhileItsImporterWaits(IJsEngineProvider provider)
+    {
+        var (realm, map, host) = OpenModules(provider, new MemoryModuleHost()
+            .With("util", "export const x = 1;")
+            .With("slow", "await null; export const y = 2;")
+            .With("main", "import './util'; import './slow'; await new Promise(() => {}); export {};"));
+        using var owned = realm;
+
+        var main = await LoadRoot(realm, map, host, "./main");
+        Assert.Equal("pending", Settlement(realm, host, main.Evaluate()).State);
+
+        foreach (var name in new[] { "util", "slow" })
+        {
+            var module = Module(map, name);
+            Assert.Equal((name, "fulfilled"), (name, Settlement(realm, host, module.Evaluate()).State));
+            Assert.Equal((name, JsModuleStatus.Evaluated), (name, module.Status));
+        }
+
+        Assert.Equal(JsModuleStatus.EvaluatingAsync, main.Status);
+    }
+
+    private static async Task ACycleMemberThatNeverRanTakesTheErrorOfItsRootToo(IJsEngineProvider provider)
+    {
+        // root and member need each other. bad fails while member still waits for slow, and by the time slow is
+        // done there is nothing left to run member for: no engine will ever finish it.
+        var (realm, map, host) = OpenModules(provider, new MemoryModuleHost()
+            .With("bad", "await null; throw new RangeError('bad');")
+            .With("slow", "for (let i = 0; i < 20; i++) await null; globalThis.slowRan = true; export {};")
+            .With("member", "import './root'; import './slow'; globalThis.memberRan = true;")
+            .With("root", "import './bad'; import './member';"));
+        using var owned = realm;
+
+        var root = await LoadRoot(realm, map, host, "./root");
+        var promise = root.Evaluate();
+        var member = Module(map, "member");
+        var asked = member.Evaluate();
+        var (state, reason) = Settlement(realm, host, promise);
+        Assert.Equal(("rejected", "RangeError"), (state, ErrorName(realm, reason)));
+        Assert.True(realm.GetProperty(realm.Global, "slowRan").AsBoolean);
+        Assert.True(realm.GetProperty(realm.Global, "memberRan").IsUndefined);
+
+        // Its evaluation is its root's, and so is the answer.
+        Assert.Equal(("rejected", reason), Settlement(realm, host, asked));
+        Assert.Equal(JsModuleStatus.Errored, member.Status);
+        Assert.Equal(reason, member.EvaluationError);
+    }
+
+    private static async Task ACycleMemberThatFailsLaterTakesTheErrorOfItsRootToo(IJsEngineProvider provider)
+    {
+        var (realm, map, host) = OpenModules(provider, new MemoryModuleHost()
+            .With("bad", "await null; throw new RangeError('first');")
+            .With("worse", "for (let i = 0; i < 20; i++) await null; throw new EvalError('later');")
+            .With("member", "import './root'; import './worse';")
+            .With("root", "import './bad'; import './member';"));
+        using var owned = realm;
+
+        var root = await LoadRoot(realm, map, host, "./root");
+        var reason = Settlement(realm, host, root.Evaluate()).Value;
+        Assert.Equal("RangeError", ErrorName(realm, reason));
+        Assert.Equal("EvalError", ErrorName(realm, Settlement(realm, host, Module(map, "worse").Evaluate()).Value));
+
+        var member = Module(map, "member");
+        Assert.Equal(JsModuleStatus.Errored, member.Status);
+        Assert.Equal(reason, member.EvaluationError);
+        Assert.Equal(("rejected", reason), Settlement(realm, host, member.Evaluate()));
+    }
+
+    private static async Task ALoadIsResolvedOnceForEveryLaterOneLikeIt(IJsEngineProvider provider)
+    {
+        var answer = "first";
+        var host = new MemoryModuleHost().With("first", "export const n = 1;").With("second", "export const n = 2;");
+        host.ResolveFirst = request => request.Specifier == "app" ? JsModuleResolution.Resolved(new JsModuleKey("mem:/" + answer)) : null;
+        var (realm, map, _) = OpenModules(provider, host);
+        using var owned = realm;
+
+        // What the host would answer has changed by the second time, as an import map that came late does it.
+        var first = await LoadRoot(realm, map, host, "app");
+        answer = "second";
+        Assert.Equal("mem:/first", (await LoadRoot(realm, map, host, "app")).Key.Value);
+        Assert.Same(first, await LoadRoot(realm, map, host, "app"));
+        Assert.Single(host.Resolved);
+    }
+
+    private static async Task AnImportIsResolvedOnceForEveryLaterOneLikeIt(IJsEngineProvider provider)
+    {
+        var answer = "first";
+        var host = new MemoryModuleHost()
+            .With("dep", "export const unused = 0;")
+            .With("main", LoaderModule)
+            .With("other", LoaderModule)
+            .With("first", "export const n = 1;")
+            .With("second", "export const n = 2;");
+        host.ResolveFirst = request => request.Specifier == "late" ? JsModuleResolution.Resolved(new JsModuleKey("mem:/" + answer)) : null;
+        var (realm, map, _) = OpenModules(provider, host);
+        using var owned = realm;
+
+        var main = await LoadRoot(realm, map, host, "./main");
+        var other = await LoadRoot(realm, map, host, "./other");
+        Assert.Equal("fulfilled", Settlement(realm, host, main.Evaluate()).State);
+        Assert.Equal("fulfilled", Settlement(realm, host, other.Evaluate()).State);
+
+        var first = Settlement(realm, host, Load(realm, main, "late"));
+        Assert.Equal(1d, realm.GetProperty(first.Value, "n").AsNumber);
+        answer = "second";
+        Assert.Equal(first, Settlement(realm, host, Load(realm, main, "late")));
+        Assert.Single(host.Resolved, static request => request.Specifier == "late");
+
+        // Another module is another referrer, and one the host refused is asked about again.
+        Assert.Equal(2d, realm.GetProperty(Settlement(realm, host, Load(realm, other, "late")).Value, "n").AsNumber);
+        Assert.Equal("rejected", Settlement(realm, host, Load(realm, main, "nowhere")).State);
+        Assert.Equal("rejected", Settlement(realm, host, Load(realm, main, "nowhere")).State);
+        Assert.Equal(2, host.Resolved.Count(static request => request.Specifier == "nowhere"));
+    }
+
     private static async Task DisposingTheMapRejectsAnEvaluationThatHasNotSettled(IJsEngineProvider provider)
     {
         var (realm, map, host) = OpenModules(provider, new MemoryModuleHost()
@@ -190,6 +304,48 @@ public partial class JsealConformanceTests
 
         // Again is nothing.
         map.Dispose();
+    }
+
+    private static async Task AModuleThatHasTheMapDisposedIsStillAnsweredFor(IJsEngineProvider provider)
+    {
+        var (realm, map, host) = OpenModules(provider, new MemoryModuleHost()
+            .With("main", "close(); globalThis.finished = true; export {};"));
+        using var owned = realm;
+        realm.DefineValue(realm.Global, "close", realm.NewMethod("close", (in JsCall _) =>
+        {
+            map.Dispose();
+            return JsValue.Undefined;
+        }));
+
+        // The body may run before Evaluate has answered, or in a job after it.
+        var main = await LoadRoot(realm, map, host, "./main");
+        var (state, reason) = Settlement(realm, host, main.Evaluate());
+        Assert.Equal("rejected", state);
+        Assert.Equal("TypeError", ErrorName(realm, reason));
+        Assert.True(realm.GetProperty(realm.Global, "finished").AsBoolean);
+    }
+
+    private static async Task AnImportThatIsLinkedOutlivesTheMap(IJsEngineProvider provider)
+    {
+        var (realm, map, host) = OpenModules(provider, new MemoryModuleHost()
+            .With("dep", "export const unused = 0;")
+            .With("main", LoaderModule)
+            .With("leaf", "export const x = 1;")
+            .With("tree", "import { x } from './leaf'; export const y = x + 1;"));
+        using var owned = realm;
+
+        var main = await LoadRoot(realm, map, host, "./main");
+        Assert.Equal("fulfilled", Settlement(realm, host, main.Evaluate()).State);
+
+        // Every load is applied and the graph linked; the job that evaluates it is still queued.
+        var importing = Load(realm, main, "./tree");
+        while (host.RunQueued()) ;
+        Assert.Equal(JsModuleStatus.Linked, Module(map, "tree").Status);
+        map.Dispose();
+
+        var (state, ns) = Settlement(realm, host, importing);
+        Assert.Equal("fulfilled", state);
+        Assert.Equal(2d, realm.GetProperty(ns, "y").AsNumber);
     }
 
     private static async Task DisposingTheMapRejectsAnImportWhoseFailureWasNotDeliveredYet(IJsEngineProvider provider)

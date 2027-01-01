@@ -185,7 +185,8 @@ public partial class JsealConformanceTests
         // whose code is on the stack below them.
         var (realm, map, host) = OpenModules(provider, new MemoryModuleHost()
             .With("dep", "export const unused = 0;")
-            .With("late", "export const value = 'late';")
+            .With("viaEval", "export const value = 'late';")
+            .With("viaFunction", "export const value = 'later';")
             .With("main", LoaderModule +
                 " export function viaEval(name) { return (0, eval)('import(' + JSON.stringify(name) + ')'); }" +
                 " export function viaFunction(name) { return Function('name', 'return import(name)')(name); }"));
@@ -196,12 +197,12 @@ public partial class JsealConformanceTests
 
         foreach (var route in new[] { "viaEval", "viaFunction" })
         {
-            host.Resolved.Clear();
-            var (state, ns) = Settlement(realm, host, realm.Invoke(Export(realm, main, route), JsValue.Undefined, [JsValue.String("./late")]));
+            var (state, ns) = Settlement(realm, host, realm.Invoke(Export(realm, main, route), JsValue.Undefined, [JsValue.String("./" + route)]));
             Assert.Equal((route, "fulfilled"), (route, state));
-            Assert.Equal(Module(map, "late").GetNamespace(), ns);
+            Assert.Equal(Module(map, route).GetNamespace(), ns);
             Assert.Contains(host.Resolved, request =>
                 request.Kind == JsModuleRequestKind.Dynamic &&
+                request.Specifier == "./" + route &&
                 request.Referrer == JsModuleReferrer.Module(new JsModuleKey("mem:/main")));
         }
     }

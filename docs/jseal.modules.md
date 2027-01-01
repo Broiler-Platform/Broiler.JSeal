@@ -226,8 +226,9 @@ features.
 1. **Identity.** The host's `Resolve` produces the canonical key. JSEAL and providers never
    normalize, derive or compare keys except by ordinal equality. A map holds one module record per
    key. A provider caches each successful resolution per (referrer, specifier, attributes), as
-   ECMAScript requires. Failed resolutions and failed loads are **not** cached, so a later import
-   calls the host again.
+   ECMAScript requires, whichever kind of request asked first. A script's label stands for the script
+   here: two that share a label share its resolutions. Failed resolutions and failed loads are **not**
+   cached, so a later import calls the host again.
 2. **No built-in specifiers.** Every specifier goes through `Resolve`, including bare names. A
    provider must not satisfy a request from an engine-registered cache the host did not approve.
    Broiler.JS pre-registers `module`, and `clr` when CLR integration is enabled. The adapter must
@@ -238,6 +239,10 @@ features.
    Concurrent requests for one key share one load. The cancellation token fires only when the map
    or the realm is disposed. Cancelling the host's own `IJsModuleMap.LoadAsync` token only abandons
    that host's wait. The load still finishes for any other waiter.
+   `Resolve` and `LoadAsync` are called as the provider finds out what a graph needs, mostly from a
+   realm task, and so in nobody's [context](jseal.md#whose-job-is-it), for a frame's `import()` as well.
+   In HTML every document has modules of its own. A host with several documents in one realm therefore
+   puts the document into its keys and labels, and reads there whose request it is answering.
 4. **Linking** is performed by the engine. Link errors are `SyntaxError` in the guest and
    `JsModuleException(Phase.Link)` for the host. Examples are a missing or ambiguous export and a
    parse failure in a dependency. The provider enforces `MaxModules`. Exceeding it is a
@@ -251,7 +256,8 @@ features.
    drain, a module whose evaluation has started but not settled may report `Evaluating` or
    `EvaluatingAsync` (the Broiler.JS adapter reports `Evaluating` for a module that is not
    awaiting); the contract fixes only that neither reports `Evaluated` before its promise fulfils.
-   Asking for the promise of a module that finished as part of another graph leaves its status alone.
+   Asking for the promise of a module that finished as part of another graph leaves its status alone,
+   and a module whose promise has fulfilled is `Evaluated` even while a module that imports it waits.
 6. **Namespace.** `GetNamespace` requires `Linked` or later. It returns the engine's namespace
    exotic object, which has sorted keys, `@@toStringTag` set to `"Module"`, and no extensibility,
    and reads live bindings. `import()`, static namespace imports and every host call all see the
@@ -642,7 +648,7 @@ Adopted 2026-09-23 against the released Broiler.VM `0.1.0-preview.4`, which carr
 `CompleteModuleRequest` and `FailModuleRequest` (VM JSD-0024 sections 15 and 20). The adapter was
 prepared earlier against unpublished local candidates and re-created here against the package.
 Published by I13 on 2026-12-31, on `0.1.0-preview.6`: **the provider declares Modules and DynamicImport,
-and all 54 provider-neutral module cases pass on broiler-vm with no gap row.**
+and every provider-neutral module case passes on broiler-vm with no gap row.**
 
 **The VM adapter (I11)** is part of every realm. A realm registers the profile's `ResolveCapability` and a
 bridge that implements `IJsHostModuleLoader`; until the host opens a map, and once it is disposed, both
@@ -656,21 +662,26 @@ answer that there is no such module, and a guest `import()` is rejected with a `
   module request with exactly that artifact, and the profile's resolver question is answered from
   the resolutions the host gave. Identity is the realm's module registry, so every route to a key
   reaches one instance and one namespace, available as soon as `LoadAsync` completes.
-- **A graph costs one compilation beside the check of each text.** The profile answers a handle only for
-  an artifact's root. Since 2026-12-30 the map asks for a dependency's when the host first evaluates it
-  or reads its namespace, with an artifact rooted at it, and the realm adopts the instance it already
-  holds; before, it asked for every module of a new graph, which cost the graph's size squared and
-  exhausted the realm's allowance on a chain of 150 modules of under a kilobyte each. Compilation is
-  host work, outside the realm's fuel; `MaxModules` and what the host agrees to load bound it.
-- **Status is read from the realm.** `TryGetModuleState` answers `[[Status]]`, `[[EvaluationError]]`
-  and `[[CycleRoot]]` by key, and the map maps them. Two rules are JSeal's own: a cycle member takes
-  its answer from its cycle root, which owns the evaluation promise of every member; and a module
-  the language has finished reports `EvaluatingAsync` until the evaluation that finished it has
-  delivered its settlement, observed through one reaction attached with `Promise.prototype.then`
-  captured at realm creation.
+- **The realm is given a graph once.** It keeps every program it is given for as long as it lives, and it
+  adopts a module it holds by its key, whatever else the program says. So the map compiles a whole graph to
+  link it, and whatever asks for one of its modules afterwards - another `import()`, or the handle of a
+  dependency the host evaluates or whose namespace it reads - brings a program with nothing in it but the
+  key. A page that imported a dialog on every click held one more copy of everything under the dialog each
+  time: 678 MB after 80 clicks for 190 KB of source, and 14 MB after 400 since. A new root that shares
+  modules with another graph still brings a copy of them, 9 MB for the same 190 KB, because the compiler
+  links names against their text; that is [for Broiler.VM to solve](roadmap.md). Compilation is host work,
+  outside the realm's fuel; `MaxModules` and what the host agrees to load bound it.
+- **Status is read from the realm**, and nothing watches an evaluation. `TryGetModuleState` answers
+  `[[Status]]`, `[[EvaluationError]]` and `[[CycleRoot]]` by key, and the map maps them. Two rules are
+  JSeal's own: a cycle member takes its answer from its cycle root in every state, because the promise of
+  its evaluation is the root's; and a module the language has finished reports `EvaluatingAsync` until the promise the host
+  holds of it has settled.
+- **`Evaluate` answers a promise of the map's**, so that disposing the map can reject it (rule 13). It
+  settles at the end of the drain in which the module finishes, and `HasPendingJobs` counts it until then.
+  A reaction on the realm's own promise would tell the map no better: attaching one reads properties that a
+  page can redefine, and a host that leaves out the jobs of a document that has gone would leave out that
+  one too, though the module had finished.
 - **An import attribute** is a `Resolve`-phase `UnsupportedAttributes` failure naming the specifier.
-- **`Evaluate` answers a promise of the map's**, settled from the realm's own evaluation promise, so that
-  disposing the map can reject it (rule 13).
 - **A graph is one artifact**, and the pinned format holds 65,535 distinct constants (numbers, strings,
   BigInts and names together). A larger graph fails in the `Link` phase, and an `import()` of it rejects
   with a `SyntaxError`, though each of its modules may compile alone.

@@ -77,6 +77,8 @@ public partial class JsealConformanceTests
             [("broiler-js", nameof(DisposingTheMapRejectsADeferredImport))] = new(ImportCallRefused, typeof(JsModuleException)),
             [("broiler-js", nameof(AGuestImportMeetsThatRefusalAsATypeError))] = new(ImportCallRefused, typeof(JsModuleException)),
             [("broiler-js", nameof(DisposingTheMapRejectsAnImportWhoseFailureWasNotDeliveredYet))] = new(ImportCallRefused, typeof(JsModuleException)),
+            [("broiler-js", nameof(AnImportThatIsLinkedOutlivesTheMap))] = new(ImportCallRefused, typeof(JsModuleException)),
+            [("broiler-js", nameof(AnImportIsResolvedOnceForEveryLaterOneLikeIt))] = new(ImportCallRefused, typeof(JsModuleException)),
             [("broiler-js", nameof(AnImporterRunsAfterItsDependencysTopLevelAwait))] = new(
                 "Broiler.JS 0.1.0-preview.3 starts a host-requested evaluation one job after the request (its ImportAsync " +
                 "awaits a job before it links), so a dependency is still Linked when Evaluate returns; the engine exposes no " +
@@ -101,6 +103,8 @@ public partial class JsealConformanceTests
             [nameof(AnEvaluationErrorStopsTheWalkBeforeALaterSibling)] = AnEvaluationErrorStopsTheWalkBeforeALaterSibling,
             [nameof(AThrowInACycleLeavesAnUnreachedDependencyLinked)] = AThrowInACycleLeavesAnUnreachedDependencyLinked,
             [nameof(ACycleMemberTakesTheErrorItsCycleRootRejectsWith)] = ACycleMemberTakesTheErrorItsCycleRootRejectsWith,
+            [nameof(ACycleMemberThatNeverRanTakesTheErrorOfItsRootToo)] = ACycleMemberThatNeverRanTakesTheErrorOfItsRootToo,
+            [nameof(ACycleMemberThatFailsLaterTakesTheErrorOfItsRootToo)] = ACycleMemberThatFailsLaterTakesTheErrorOfItsRootToo,
             [nameof(GuestErrorsUseTheSharedExceptionBoundary)] = GuestErrorsUseTheSharedExceptionBoundary,
             [nameof(EverySpecifierReachesTheHostsResolve)] = EverySpecifierReachesTheHostsResolve,
             [nameof(AnOpenMapAddsNoGlobalNames)] = AnOpenMapAddsNoGlobalNames,
@@ -143,7 +147,12 @@ public partial class JsealConformanceTests
             [nameof(TheHostIsRefusedTheRealmWhileItResolvesOrLoads)] = TheHostIsRefusedTheRealmWhileItResolvesOrLoads,
             [nameof(AGuestImportMeetsThatRefusalAsATypeError)] = AGuestImportMeetsThatRefusalAsATypeError,
             [nameof(AnEvaluatedModuleStaysEvaluatedWhenItsPromiseIsAskedForLater)] = AnEvaluatedModuleStaysEvaluatedWhenItsPromiseIsAskedForLater,
+            [nameof(AModuleThatFinishedSaysSoWhileItsImporterWaits)] = AModuleThatFinishedSaysSoWhileItsImporterWaits,
+            [nameof(ALoadIsResolvedOnceForEveryLaterOneLikeIt)] = ALoadIsResolvedOnceForEveryLaterOneLikeIt,
+            [nameof(AnImportIsResolvedOnceForEveryLaterOneLikeIt)] = AnImportIsResolvedOnceForEveryLaterOneLikeIt,
             [nameof(DisposingTheMapRejectsAnEvaluationThatHasNotSettled)] = DisposingTheMapRejectsAnEvaluationThatHasNotSettled,
+            [nameof(AModuleThatHasTheMapDisposedIsStillAnsweredFor)] = AModuleThatHasTheMapDisposedIsStillAnsweredFor,
+            [nameof(AnImportThatIsLinkedOutlivesTheMap)] = AnImportThatIsLinkedOutlivesTheMap,
             [nameof(DisposingTheMapRejectsAnImportWhoseFailureWasNotDeliveredYet)] = DisposingTheMapRejectsAnImportWhoseFailureWasNotDeliveredYet,
             [nameof(AfterDisposalAModuleAnswersOnlyItsKeyAndLabel)] = AfterDisposalAModuleAnswersOnlyItsKeyAndLabel,
         };

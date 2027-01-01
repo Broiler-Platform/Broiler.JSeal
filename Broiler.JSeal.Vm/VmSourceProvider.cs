@@ -104,11 +104,15 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
 
         if (JsFormat.TryReadModuleRequest(payload, out var referrer, out var specifier))
         {
-            return module is not null &&
-                string.Equals(module.Referrer, referrer, StringComparison.Ordinal) &&
-                string.Equals(module.Specifier, specifier, StringComparison.Ordinal)
-                    ? Provided(module.Artifact)
-                    : VmArtifactProviderAnswer.NotFound(VmReason.ProviderArtifactNotFound);
+            if (module is null ||
+                !string.Equals(module.Referrer, referrer, StringComparison.Ordinal) ||
+                !string.Equals(module.Specifier, specifier, StringComparison.Ordinal))
+            {
+                return VmArtifactProviderAnswer.NotFound(VmReason.ProviderArtifactNotFound);
+            }
+
+            ModuleBytes += module.Artifact.Length;
+            return Provided(module.Artifact);
         }
 
         var embedder = payload.Length != 0 && payload[0] == JsFormat.ScriptRequestMark;
@@ -183,6 +187,9 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
     }
 
     private const string ScriptReferrerPrefix = "\u0001script:";
+
+    /// <summary>How much this realm was given for its modules. It keeps every program it is given.</summary>
+    internal long ModuleBytes { get; private set; }
 
     /// <summary>The module map whose resolutions the composition's resolver confirms, when one is open.</summary>
     internal VmModuleMap? Modules { get; set; }

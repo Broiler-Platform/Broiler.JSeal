@@ -50,6 +50,9 @@ Found on the way, and for Broiler.VM to solve before a browser relies on it:
   that reads a 1920x1080 canvas back once per frame ends its realm after 258 frames. As machine code the
   dropped buffers also stay in memory, 1.6 GB after 200 frames, until the realm's own collector next runs,
   and large buffers do not make it run; interpreted, the .NET collector takes them.
+- **A new `import()` root keeps its own copy of every module it shares with others.** A page that loads its
+  parts one by one, all sharing 190 KB of source, holds 9 MB more for each. A program that could name a
+  module the realm has and what it exports, without its text, would end that.
 - **A realm's local time is UTC and its default locale `en-US`**, whatever the user's are; a composition
   cannot state either (VM JSD-0053 section 7).
 - **`String.prototype.split` with a string charges the rest of the text for every piece**, so its fuel grows

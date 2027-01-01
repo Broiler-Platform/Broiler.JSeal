@@ -15,7 +15,7 @@ internal partial class VmRealm
     /// <summary>Whether the realm has been disposed, for work that must quietly do nothing afterwards.</summary>
     internal bool IsDisposed => _disposed;
 
-    /// <summary>The bridge, for the map's captured intrinsic and its own loader identity.</summary>
+    /// <summary>The bridge, which offers the map the guest's imports.</summary>
     internal VmHostBridge Bridge => _bridge;
 
     /// <summary>The source provider, which answers the map's module requests.</summary>

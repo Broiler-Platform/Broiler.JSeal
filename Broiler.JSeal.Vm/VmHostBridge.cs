@@ -83,15 +83,6 @@ internal class VmHostBridge : IJsHostSurface, IJsHostModuleLoader
     /// </remarks>
     internal JsHostValue ReflectSet { get; private set; }
 
-    /// <summary>
-    /// The realm's <c>Promise.prototype.then</c>, taken at the same moment and for the same reason.
-    /// </summary>
-    /// <remarks>
-    /// The module map attaches one reaction to each evaluation promise it starts, to learn that the
-    /// settlement has been delivered. A page that replaced <c>then</c> must not see or intercept those calls.
-    /// </remarks>
-    internal JsHostValue PromiseThen { get; private set; }
-
     /// <summary>The realm's open module map, or null.</summary>
     internal VmModuleMap? Loader { get; set; }
 
@@ -149,7 +140,6 @@ internal class VmHostBridge : IJsHostSurface, IJsHostModuleLoader
         Proxy = realm.GetProperty(realm.Global, "Proxy");
         Eval = realm.GetProperty(realm.Global, "eval");
         ReflectSet = realm.GetProperty(realm.GetProperty(realm.Global, "Reflect"), "set");
-        PromiseThen = realm.GetProperty(realm.GetProperty(realm.GetProperty(realm.Global, "Promise"), "prototype"), "then");
         HasBinary = Performs(realm, static realm =>
             realm.TryReadArrayBuffer(realm.NewArrayBuffer(default), out _) is JsHostBufferStatus.Copied);
         HasClone = Performs(realm, static realm =>
