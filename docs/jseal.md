@@ -131,6 +131,17 @@ operations so traps run. Definition descriptors have no prototype, preventing gu
 `Object.prototype` from supplying descriptor fields. String coercion uses `StringValue`, which
 honors `Symbol.toPrimitive` and the string hint; number coercion uses `DoubleValue`.
 
+**An error the host raises keeps its text on the way back to the host.** If no script catches an error made
+by `Error` or `DomError`, the `JsEngineException` has its name and message, as in
+`TypeError: Failed to execute 'nodeType' on 'Node': Illegal invocation`, however many host and guest calls,
+jobs or exotic handlers it came through. They are the ones the error was raised with. The providers keep them
+beside it and do not read them from the thrown object, which could run the page's code. In a realm without a
+`DOMException`, `DomError` throws a stand-in, and the text is the stand-in's. An error that a script throws
+has its engine's text, which has the name on Broiler.VM (`TypeError: own`) and not on Broiler.JS (`own`). On
+Broiler.VM, a primitive a script throws through a host function still loses its text, because it has no
+identity to keep one by; `Thrown` has the value. The
+[message tests](../Broiler.JSeal.Tests/JsealConformanceTests.HostErrorMessages.cs) pin this.
+
 **Ordinary named properties take precedence over `IJsExotic` handler values.** This includes own
 and inherited properties whose value is `undefined`, getters returning `undefined`, and accessors
 with only a setter. Presence is checked before reading an ordinary getter, which runs once with

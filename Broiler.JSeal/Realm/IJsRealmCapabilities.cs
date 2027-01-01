@@ -269,6 +269,11 @@ public interface IJsCalls
     /// It returns rather than throws so that a callback body reads <c>throw realm.Error(…)</c>, which
     /// tells the compiler the path ends and the reader that the throw is deliberate — a helper that
     /// threw would leave the compiler thinking control continued.
+    /// <para>
+    /// If no script catches the error, the <see cref="JsEngineException"/> that the host gets has the kind
+    /// and the message in its own message, and the provider runs no guest code to learn them. The same
+    /// holds for <see cref="DomError"/> and the error's name.
+    /// </para>
     /// </remarks>
     Exception Error(JsErrorKind kind, string message);
 
