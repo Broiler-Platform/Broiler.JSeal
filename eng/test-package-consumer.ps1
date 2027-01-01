@@ -27,7 +27,6 @@ if ($CandidateFeed) {
 }
 $gateScript = Join-Path $PSScriptRoot 'package-gate.mjs'
 $runId = [guid]::NewGuid().ToString('N')
-$started = Get-Date
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $repoRoot "test-results/package-consumer/$runId" }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Use a new output directory to preserve earlier results.' }
@@ -388,7 +387,9 @@ try {
 </configuration>
 "@)
     $environment = @{ NUGET_PACKAGES = (Join-Path $directory 'packages'); NUGET_FALLBACK_PACKAGES = ''; DOTNET_CLI_UI_LANGUAGE = 'en-US' }
-    $null = Invoke-Step 'VmAot-publish' dotnet @('publish', 'Consumer.csproj', '-c', 'Release', '--use-current-runtime', '--nologo', '-o', (Join-Path $directory 'native'),
+    # No build server: the one that .NET SDK 11 builds in outlives the publish with the compiler's task library loaded
+    # from the workspace, and Windows then refuses to delete the workspace.
+    $null = Invoke-Step 'VmAot-publish' dotnet @('publish', 'Consumer.csproj', '-c', 'Release', '--use-current-runtime', '--disable-build-servers', '--nologo', '-o', (Join-Path $directory 'native'),
         '-p:PublishAot=true', '-p:Provider=Vm', "-p:ConsumerPackageVersion=$($report.packageVersion)", '-p:NuGetAudit=false') $directory $BuildTimeoutSeconds $environment
     $native = Join-Path $directory "native/Consumer$(if ($IsWindows) { '.exe' })"
     if (Test-Path -LiteralPath (Join-Path $directory 'native/Consumer.dll')) { throw 'The Native AOT consumer was published with managed assemblies.' }
@@ -419,28 +420,6 @@ finally {
         if ($target.Parent.FullName -ne [IO.Path]::TrimEndingDirectorySeparator($tempRoot) -or $target.Name -ne "jseal-package-consumer-$runId") {
             throw "Refusing to clean unexpected workspace: $workspace"
         }
-        # Windows deletes no file that a process still has loaded, and the Native AOT publish loads a library from
-        # this folder. Whatever holds it gets half a minute to end, and what runs by then is named.
-        for ($attempt = 1; ; $attempt++) {
-            try { Remove-Item -LiteralPath $target.FullName -Recurse -Force; break }
-            catch {
-                $failure = $_
-                if ($attempt -in 1, 30) {
-                    Write-Host "J02: cannot remove the workspace yet, attempt $attempt. $($failure.Exception.Message) Running now:"
-                    foreach ($process in Get-Process) {
-                        try {
-                            if ($process.StartTime -ge $started -or $process.ProcessName -match '^(dotnet|MSBuild|VBCSCompiler)$') {
-                                Write-Host "J02:   $($process.Id) $($process.ProcessName), $($process.StartTime.ToString('HH:mm:ss')): $($process.CommandLine)"
-                            }
-                        } catch { }
-                    }
-                }
-                # Temporary, to find out on Windows what holds the library: gone after this, it was a build server.
-                if ($attempt -eq 10) { Write-Host "J02: shutting the build servers down. $(dotnet build-server shutdown 2>&1)" }
-                if ($attempt -eq 30) { throw $failure }
-                Start-Sleep -Seconds 1
-            }
-        }
-        if ($attempt -gt 1) { Write-Host "J02: workspace removed at attempt $attempt" }
+        Remove-Item -LiteralPath $target.FullName -Recurse -Force
     }
 }
