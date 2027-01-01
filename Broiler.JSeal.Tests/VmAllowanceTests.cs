@@ -127,6 +127,61 @@ public class VmAllowanceTests
     }
 
     /// <summary>
+    /// The profile has limits of its own inside one operation. A task that meets one is over and cannot catch
+    /// it, and the realm goes on.
+    /// </summary>
+    [Fact]
+    public void ATaskThatMeetsALimitOfTheProfileEndsAlone()
+    {
+        using var realm = new VmEngineProvider().CreateRealm(JsRealmOptions.Default);
+
+        var ended = Assert.Throws<JsEngineException>(() => realm.EvaluateClassicScript(
+            "var went = 'nowhere'; try { /^(?:a|b)*c$/.test('ab'.repeat(1e6)); went = 'on'; } catch (e) { went = 'to catch'; }", "test:limit"));
+        Assert.False(ended.RealmEnded);
+        Assert.True(ended.Thrown.IsMissing);
+        Assert.Contains("a limit of the Broiler.VM profile", ended.Message);
+        Assert.Contains("regular expression", ended.Message);
+        Assert.Equal("nowhere", realm.GetProperty(realm.Global, "went").AsString);
+        Assert.Equal(Worked, realm.EvaluateHostScript(Work, "test:limit").AsNumber);
+    }
+
+    /// <summary>
+    /// A realm is one thread's at a time. A host that forgets it is told, and never handed the answer of an
+    /// operation that did not run.
+    /// </summary>
+    [Fact]
+    public async Task ASecondThreadIsRefusedAndTakesNobodysPlace()
+    {
+        using var realm = new VmEngineProvider().CreateRealm(JsRealmOptions.Default);
+        var one = realm.EvaluateHostScript("(function () { return 1; })", "test:threads");
+        using var together = new Barrier(2);
+
+        var refused = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+        {
+            var refusals = 0;
+            together.SignalAndWait();
+
+            for (var i = 0; i < 20_000; i++)
+            {
+                try
+                {
+                    Assert.Equal(1d, realm.Invoke(one, JsValue.Undefined).AsNumber);
+                }
+                catch (InvalidOperationException refusal)
+                {
+                    Assert.Contains("another thread", refusal.Message);
+                    refusals++;
+                }
+            }
+
+            return refusals;
+        })));
+
+        Assert.True(refused.Sum() > 0, "the two threads never met");
+        Assert.Equal(1d, realm.Invoke(one, JsValue.Undefined).AsNumber);
+    }
+
+    /// <summary>
     /// What a host gets without asking: instructions end an endless script in seconds, and time does not end
     /// one that waits, because a host function may be waiting for the user.
     /// </summary>

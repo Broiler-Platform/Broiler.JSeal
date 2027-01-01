@@ -282,8 +282,8 @@ internal partial class BroilerJsRealm : IJsRealm
         return new RealmScope(this);
     }
 
-    /// <summary>How many of this realm's scopes are open, on the one thread that may drive it.</summary>
-    private int _entered;
+    /// <summary>The managed id of the thread that opened the innermost of this realm's scopes, or 0.</summary>
+    private int _enteredBy;
 
     /// <inheritdoc />
     public bool IsEntered
@@ -291,7 +291,7 @@ internal partial class BroilerJsRealm : IJsRealm
         get
         {
             ThrowIfDisposed();
-            return _entered != 0;
+            return _enteredBy == Environment.CurrentManagedThreadId;
         }
     }
 
@@ -322,11 +322,13 @@ internal partial class BroilerJsRealm : IJsRealm
         private readonly SynchronizationContext? _previousPump;
         private readonly bool _contextChanged;
         private readonly bool _pumpChanged;
+        private readonly int _previouslyEnteredBy;
 
         internal RealmScope(BroilerJsRealm realm)
         {
             _realm = realm;
-            realm._entered++;
+            _previouslyEnteredBy = realm._enteredBy;
+            realm._enteredBy = Environment.CurrentManagedThreadId;
 
             // The realm's own pump for a context this provider built; an adopted one leaves the thread's
             // synchronization context in place. See the remarks on Enter.
@@ -352,7 +354,7 @@ internal partial class BroilerJsRealm : IJsRealm
             if (_contextChanged)
                 JSEngine.CurrentContext = _previousContext;
 
-            _realm._entered--;
+            _realm._enteredBy = _previouslyEnteredBy;
         }
     }
 

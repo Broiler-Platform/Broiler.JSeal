@@ -135,8 +135,9 @@ public enum JsCapabilities : uint
     /// realm built with <see cref="JsRealmOptions.JobContexts"/>. See <see cref="IJsJobContexts"/>.
     /// </summary>
     /// <remarks>
-    /// A provider without it refuses to build such a realm. Broiler.JS is without it: a host of its own can put
-    /// a <c>SynchronizationContext</c> of its own around the script, which that engine's promises capture.
+    /// A provider without it refuses to build such a realm. Broiler.JS is without it. A host that adopts a
+    /// Broiler.JS context of its own (<see cref="IJsRealmAdoption"/>) can put a <c>SynchronizationContext</c>
+    /// around the script, which that engine's promises capture; a realm the provider made has the provider's.
     /// </remarks>
     JobContexts = 1 << 12,
 

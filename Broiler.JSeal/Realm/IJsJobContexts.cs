@@ -16,11 +16,18 @@ namespace Broiler.JSeal;
 /// <para>
 /// <b>What is asked about.</b> A promise reaction and an <c>await</c> run in the context their <c>then</c> or
 /// <c>await</c> ran in, whoever settles the promise; the call of a thenable's <c>then</c> in the one the
-/// promise was resolved in; a <c>FinalizationRegistry</c>'s cleanup in the one its registry was made in; and
-/// what an <c>import()</c> leads to in the one the <c>import()</c> ran in, however late the module map
-/// completes it. A module is one for the whole realm and its body runs once, in the context of the evaluation
-/// that reached it first. A job the host queued itself, with <see cref="IJsJobs.EnqueueJob"/>, is the host's
-/// own and is not asked about.
+/// promise was resolved in; and what an <c>import()</c> leads to in the one the <c>import()</c> ran in, however
+/// late the module map completes it. A <c>FinalizationRegistry</c>'s cleanup would run in the one its registry
+/// was made in; the language leaves it to an engine whether it ever does, and Broiler.VM never does here. A job
+/// the host queued itself, with <see cref="IJsJobs.EnqueueJob"/>, is the host's own and is not asked about, and
+/// neither is what a provider does for itself.
+/// </para>
+/// <para>
+/// <b>Modules.</b> A module is one for the whole realm and its body runs once, in the context of the evaluation
+/// that reached it first. What a graph needs is asked of the <see cref="IJsModuleHost"/> as it is found, from
+/// the host's own tasks, and so in no party's context. In HTML every document has modules of its own. A host
+/// with several documents in one realm therefore puts the document into its module keys and script labels, and
+/// reads there whose request it is answering.
 /// </para>
 /// <para>
 /// A host sets it on <see cref="JsRealmOptions.JobContexts"/> after checking

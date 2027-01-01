@@ -37,6 +37,9 @@ internal sealed partial class VmRealm : IJsRealm, IJsModules
     /// <summary>What ended the realm, once something has.</summary>
     private string? _ended;
 
+    /// <summary>Whether a turn is running, which is asked and answered from more than one thread.</summary>
+    private bool _turning;
+
     internal VmRealm(
         VmSession session,
         VmHostBridge bridge,
@@ -158,6 +161,23 @@ internal sealed partial class VmRealm : IJsRealm, IJsModules
     /// </remarks>
     private TResult InTurn<TState, TResult>(TState state, Func<JsHostRealm, TState, TResult> body)
     {
+        // The bridge holds one crossing. A second thread would put its own in the place of the one about to run,
+        // and that one's caller would be handed nothing as if it were the answer.
+        if (Interlocked.Exchange(ref _turning, true))
+            throw new InvalidOperationException("The realm is in use on another thread. It is one thread's at a time.");
+
+        try
+        {
+            return Turn(state, body);
+        }
+        finally
+        {
+            Volatile.Write(ref _turning, false);
+        }
+    }
+
+    private TResult Turn<TState, TResult>(TState state, Func<JsHostRealm, TState, TResult> body)
+    {
         if (_ended is { } cause)
             throw Ended(cause, null);
 
@@ -184,13 +204,18 @@ internal sealed partial class VmRealm : IJsRealm, IJsModules
         {
             var answer = $"the Broiler.VM instance answered {outcome.Outcome}/{outcome.Reason} for a host turn";
 
-            // What the host raised, or any other refusal, of a second thread's turn while one is running for
-            // instance, ends this turn and not the realm.
+            // An instance that has not faulted goes on: this was the end of the turn and not of the realm.
             if (_session.Instance.State is not VmInstanceState.Faulted)
             {
-                throw _bridge.Raised is { } raised
-                    ? new JsEngineException($"The host raised an error where the engine cannot go on without its answer: {raised.Message}", raised)
-                    : new JsEngineException(answer, failure?.SourceException);
+                if (_bridge.Raised is { } raised)
+                    throw new JsEngineException($"The host raised an error where the engine cannot go on without its answer: {raised.Message}", raised);
+
+                // What an entry may spend is counted and named (below). This is a bound inside one operation.
+                throw new JsEngineException(
+                    outcome.Reason is VmReason.AllowanceExhausted
+                        ? "The task was ended because one operation in it met a limit of the Broiler.VM profile, as a regular expression does that has too much to remember. The realm goes on."
+                        : answer,
+                    failure?.SourceException);
             }
 
             _ended = outcome.Outcome is VmOutcome.ResourceExhaustion

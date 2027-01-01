@@ -26,8 +26,9 @@ namespace Broiler.JSeal.Vm;
 internal static class VmAllowances
 {
     /// <summary>
-    /// How many instructions one entry may run: an endless loop's worth of some twenty seconds as machine code,
-    /// and about a minute of ordinary computing.
+    /// How many instructions one entry may run. As machine code an endless loop spends them in twenty seconds to
+    /// a few minutes. A loop inside one of the profile's own functions is charged less than it takes, and may go
+    /// on for a quarter of an hour, or until time runs out.
     /// </summary>
     internal const ulong InstructionsPerEntry = 10_000_000_000;
 

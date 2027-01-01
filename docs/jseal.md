@@ -372,9 +372,10 @@ if (provider.Capabilities.HasFlag(JsCapabilities.JobContexts))
 ```
 
 These are ECMAScript's `HostMakeJobCallback` and `HostCallJobCallback`. [IJsJobContexts](../Broiler.JSeal/Realm/IJsJobContexts.cs)
-lists what is asked about: promise reactions, `await`, thenables, `FinalizationRegistry` cleanup and what an
-`import()` leads to, however late the module map completes it. Jobs the host queues itself are not. A
-realm built without the option is not asked and does not pay for it.
+lists what is asked about: promise reactions, `await`, thenables and what an `import()` leads to, however late
+the module map completes it. Jobs the host queues itself are not. (A `FinalizationRegistry` would be asked
+about too, but a VM realm never runs its cleanup, which the language permits.) A realm built without the
+option is not asked and does not pay for it.
 
 It is a boundary between parties, so nothing about it is silent: a provider that cannot ask refuses to build
 the realm, and a host that raises an error instead of answering ends the entry that asked, rather than have
@@ -509,16 +510,22 @@ Loading costs more than it did, because the program is translated and its code w
 
 **Every entry into a VM realm has an allowance of its own**: a script, a call, a drain of the job queue, or
 all that a host does in one `RunTurn`. Nothing it spends adds up over the life of a document. An entry may
-run ten billion instructions, which is 15 to 20 seconds of the tightest endless loop as machine code and
-about a minute of ordinary computing; everything else has the most the VM's profile admits. Time is not what
-ends a script, because it also passes while a host function waits, for a dialog the user has left open for
-instance; its limit is an hour.
+run ten billion instructions. As machine code an endless loop spends them in 20 seconds to a few minutes,
+depending on what it does. A loop inside one of the engine's own functions is charged less than it takes:
+`indexOf` over an object that says it has 2^53 elements goes on for a quarter of an hour, and `fill` until
+time runs out. Everything else has the most the VM's profile admits. Time is not what ends a script, because
+it also passes while a host function waits, for a dialog the user has left open for instance; its limit is
+an hour.
 
 An entry that spends its allowance **ends the realm**. The host gets a `JsEngineException` whose
 `RealmEnded` is true and whose message says what was spent, and so does every later attempt. A host that
 sees it stops feeding the realm timers and events, disposes of it and tells the user, as a browser does for
 a page that has crashed. What a realm *holds* is one amount for all of its life, 2 GiB, and
 [is not given back yet](roadmap.md).
+
+One operation may also meet a limit of the profile's own, as a regular expression does that has too much to
+remember. That ends the entry, which cannot catch it, and not the realm: `RealmEnded` is false, and the
+message names the reason.
 
 Source may nest as deeply as the VM's compiler can take: 170 functions in each other, or 500 branches of one
 `else if`. Source given to `eval` and `Function` keeps the compiler's own bound, an eighth of that, and

@@ -45,6 +45,11 @@ decision, and I19.
 
 Found on the way, and for Broiler.VM to solve before a browser relies on it:
 
+- **A page can end the process.** Three of the profile's functions recurse, or keep something, without a
+  bound, and nothing can catch what follows. `const a = []; a[0] = a; a.flat(Infinity)` overflows the stack;
+  so do a property read, `in` and `Object.keys` through a million nested proxies; and a function bound a
+  million times uses up all memory. `JSON`, string conversion, getters, comparators, replacers, generators
+  and constructors that call themselves do end as a `RangeError`.
 - **`LiveBytes` is not given back while a realm lives.** It counts every buffer, clone carrier, collection
   entry and promise reaction ever made, dropped ones included, and the profile admits at most 2 GiB. A page
   that reads a 1920x1080 canvas back once per frame ends its realm after 258 frames. As machine code the
@@ -56,7 +61,9 @@ Found on the way, and for Broiler.VM to solve before a browser relies on it:
 - **A realm's local time is UTC and its default locale `en-US`**, whatever the user's are; a composition
   cannot state either (VM JSD-0053 section 7).
 - **`String.prototype.split` with a string charges the rest of the text for every piece**, so its fuel grows
-  with the square of the text: splitting 300 KB into 30,000 lines spends more than four billion.
+  with the square of the text: splitting 300 KB into 30,000 lines spends more than four billion. Loops inside
+  other functions are charged too little: an entry's ten billion last `Array.prototype.reverse` over a length
+  of 2^53 half an hour.
 - **Source for `eval` and `Function` may nest 64 deep and nobody can say otherwise**, where script and
   modules may be given 512: 20 functions in each other, or 60 branches of an `else if`, are its end.
 - **A script goes on for a while when a host function swallows the end of its allowance**, until the next

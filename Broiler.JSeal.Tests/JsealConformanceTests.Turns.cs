@@ -74,6 +74,11 @@ public partial class JsealConformanceTests
             // Nested, a turn is only its body.
             realm.RunTurn(() => seen.Add($"in a turn in it: {realm.IsEntered}"));
             seen.Add($"after that turn: {realm.IsEntered}");
+
+            // It is asked about a thread: this one is inside and that one is not.
+            var elsewhere = new Thread(() => seen.Add($"on another thread meanwhile: {realm.IsEntered}"));
+            elsewhere.Start();
+            elsewhere.Join();
             return JsValue.Undefined;
         }));
 
@@ -91,6 +96,7 @@ public partial class JsealConformanceTests
                 "in a host function: True, the other: False",
                 "in a turn in it: True",
                 "after that turn: True",
+                "on another thread meanwhile: False",
                 "after a script: False",
                 "in a turn in a turn: True",
                 "in a job: True",
