@@ -35,6 +35,27 @@ public class BroilerJsLifetimeTests
         Assert.Null(realm);
     }
 
+    /// <summary>
+    /// A host that needs its jobs told apart must hear that this engine cannot, adopting a context as when
+    /// creating one: a realm that did not ask would run a frame's callbacks as the page.
+    /// </summary>
+    [Fact]
+    public void AContextIsNotAdoptedForAHostThatNeedsItsJobsToldApart()
+    {
+        using var context = new JSContext();
+        var options = new JsRealmOptions { JobContexts = new NoContexts() };
+
+        var refusal = Assert.Throws<JsCapabilityUnavailableException>(() =>
+            new BroilerJsEngineProvider().TryAdopt(context, options, out _));
+        Assert.Equal(JsCapabilities.JobContexts, refusal.Missing);
+    }
+
+    private sealed class NoContexts : IJsJobContexts
+    {
+        public object? Capture() => null;
+        public void Run(object? context, Action job) => job();
+    }
+
     [Fact]
     public void DisposingAPermissiveWrapperDoesNotRemoveAnotherWrappersPolicy()
     {

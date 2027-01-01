@@ -8,7 +8,12 @@ namespace Broiler.JSeal.Vm;
 internal partial class VmRealm
 {
     /// <inheritdoc />
-    public bool HasPendingJobs => InStep(static realm => realm.HasPendingJobs);
+    /// <remarks>
+    /// An evaluation of a module that has finished counts as one until the host's promise of it has settled,
+    /// which the next drain sees to.
+    /// </remarks>
+    public bool HasPendingJobs =>
+        InStep(_moduleMap, static (realm, map) => realm.HasPendingJobs || (map is not null && map.HasFinished(realm)));
 
     /// <inheritdoc />
     public void EnqueueJob(Action job)
@@ -23,8 +28,21 @@ internal partial class VmRealm
     /// <b>A job queued by a job is followed, which is why there is a limit.</b> The count answered
     /// is the number that ran, so a caller draining with a limit can tell an exhausted queue from a
     /// truncated one by asking <see cref="HasPendingJobs"/> afterwards.
+    /// <para>
+    /// Settling what the host waits for from the module map comes last, and may queue jobs of its own, which
+    /// are run as well.
+    /// </para>
     /// </remarks>
-    public int DrainJobs(int limit = 10_000) => InStep(limit, static (realm, limit) => realm.DrainJobs(limit));
+    public int DrainJobs(int limit = 10_000) =>
+        InStep((map: _moduleMap, limit), static (realm, drain) =>
+        {
+            var ran = realm.DrainJobs(drain.limit);
+
+            while (drain.map is not null && drain.map.SettleFinished(realm) && ran < drain.limit)
+                ran += realm.DrainJobs(drain.limit - ran);
+
+            return ran;
+        });
 
     /// <summary>A new pending promise, with the two functions that settle it.</summary>
     /// <remarks>

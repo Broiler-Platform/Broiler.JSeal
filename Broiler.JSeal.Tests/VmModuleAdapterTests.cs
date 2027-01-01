@@ -8,30 +8,18 @@ using Host = Broiler.JSeal.Tests.BroilerJsModuleAdapterTests.Host;
 namespace Broiler.JSeal.Tests;
 
 /// <summary>
-/// The Broiler.VM module adapter's own behavior beside the shared contract cases: the gate, the
-/// map's bound, re-entry from the host, what a graph costs, and a realm without the contract.
+/// The Broiler.VM module adapter's own behavior beside the shared contract cases: the map's bound,
+/// re-entry from the host, what a graph costs and how large it may be, and a realm without a map.
 /// </summary>
 /// <remarks>
 /// Engine-specific, like <see cref="BroilerJsModuleAdapterTests"/>, whose in-memory host these share.
 /// The contract itself is asserted by the provider-neutral cases in
-/// <c>JsealConformanceTests.Modules.cs</c>, which run against this adapter through the same gate.
+/// <c>JsealConformanceTests.Modules.cs</c>.
 /// </remarks>
 public class VmModuleAdapterTests
 {
     [Fact]
-    public void ARegisteredProviderNeverBuildsAModuleRealm()
-    {
-        using var realm = new VmEngineProvider().CreateRealm(JsRealmOptions.Default);
-        Assert.False(realm is IJsModules);
-
-        using var gated = new VmEngineProvider { EnableModuleContract = true }.CreateRealm(JsRealmOptions.Default);
-        Assert.True(gated is IJsModules);
-        Assert.False(gated.Capabilities.HasFlag(JsCapabilities.Modules));
-        Assert.False(gated.Capabilities.HasFlag(JsCapabilities.DynamicImport));
-    }
-
-    [Fact]
-    public void AGuestImportInARealmWithoutTheContractRejectsWithATypeError()
+    public void AGuestImportInARealmWithoutAMapRejectsWithATypeError()
     {
         using var realm = new VmEngineProvider().CreateRealm(JsRealmOptions.Default);
         realm.EvaluateHostScript(
@@ -47,7 +35,7 @@ public class VmModuleAdapterTests
     {
         // Every module imports a new one, so the graph never finishes loading by itself.
         var host = new Host { OnLoad = key => $"import * as next from './{key.Value[5..]}x';" };
-        using var realm = new VmEngineProvider { EnableModuleContract = true }.CreateRealm(JsRealmOptions.Default);
+        using var realm = new VmEngineProvider().CreateRealm(JsRealmOptions.Default);
         var map = ((IJsModules)realm).OpenModuleMap(host, new JsModuleOptions { MaxModules = 5 });
 
         var failure = await Assert.ThrowsAsync<JsModuleException>(() => host.Load(realm, map, "./m"));
@@ -75,7 +63,7 @@ public class VmModuleAdapterTests
     }
 
     [Fact]
-    public async Task ARealmOpensAtMostOneMapAndARealmWithoutTheGateHasNone()
+    public async Task ARealmOpensAtMostOneMapAndEachRealmItsOwn()
     {
         var host = new Host();
         using var realm = ModuleRealm(out _, host);
@@ -126,6 +114,97 @@ public class VmModuleAdapterTests
         Assert.True(leaf.GetNamespace() == leaf.GetNamespace());
     }
 
+    /// <summary>
+    /// The realm keeps every program it was given for good, so it is given a graph once: neither importing a
+    /// module again nor asking for one of its dependencies brings the graph a second time.
+    /// </summary>
+    /// <remarks>
+    /// A click handler that imports its dialog did, and ten clicks held ten copies of everything under it.
+    /// </remarks>
+    [Fact]
+    public async Task AGraphIsHandedToTheRealmOnce()
+    {
+        var host = new Host
+        {
+            ["mem:/vendor"] = string.Concat(Enumerable.Range(0, 400).Select(n => $"export function f{n}(a, b) {{ return a * {n} + b; }}\n")),
+            ["mem:/dialog"] = "import { f3 } from './vendor'; export const shown = f3(2, 1);",
+            ["mem:/main"] = "export const open = () => import('./dialog');",
+        };
+        using var realm = ModuleRealm(out var map, host);
+        var main = await host.Load(realm, map, "./main");
+        main.Evaluate();
+        host.RunUntilIdle(realm);
+        var open = realm.GetProperty(main.GetNamespace(), "open");
+        var sources = ((VmRealm)realm).Sources;
+
+        long BytesFor(Action asking)
+        {
+            var before = sources.ModuleBytes;
+            asking();
+            host.RunUntilIdle(realm);
+            return sources.ModuleBytes - before;
+        }
+
+        var graph = BytesFor(() => realm.Invoke(open, JsValue.Undefined));
+        Assert.InRange(graph, 20_000, long.MaxValue);
+        Assert.InRange(BytesFor(() => { for (var i = 0; i < 10; i++) realm.Invoke(open, JsValue.Undefined); }), 1, graph / 2);
+
+        Assert.True(map.TryGetModule(new JsModuleKey("mem:/dialog"), out var dialog));
+        Assert.Equal(JsModuleStatus.Evaluated, dialog.Status);
+        Assert.Equal(7d, realm.GetProperty(dialog.GetNamespace(), "shown").AsNumber);
+        Assert.True(map.TryGetModule(new JsModuleKey("mem:/vendor"), out var vendor));
+        Assert.InRange(BytesFor(() => { vendor.Evaluate(); vendor.GetNamespace(); }), 1, graph / 10);
+    }
+
+    /// <summary>
+    /// The promise of an evaluation settles when a drain is over, so a drain that a throwing job cut short still
+    /// has something to do, and says so.
+    /// </summary>
+    [Fact]
+    public async Task AnEvaluationThatFinishedIsPendingUntilADrainHasSettledIt()
+    {
+        var host = new Host { ["mem:/main"] = "export {};" };
+        using var realm = ModuleRealm(out var map, host);
+        var main = await host.Load(realm, map, "./main");
+        Assert.False(realm.HasPendingJobs);
+        var evaluated = main.Evaluate();
+        realm.SetProperty(realm.Global, "evaluated", evaluated);
+        realm.EvaluateHostScript("evaluated.then(() => { globalThis.told = true; });", "test:pending");
+        realm.EnqueueJob(() => throw new InvalidOperationException("a job of the host's"));
+
+        Assert.True(realm.HasPendingJobs);
+        Assert.ThrowsAny<Exception>(() => realm.DrainJobs());
+        Assert.True(realm.HasPendingJobs);
+        Assert.Equal(JsModuleStatus.EvaluatingAsync, main.Status);
+
+        Assert.Equal(1, realm.DrainJobs());
+        Assert.False(realm.HasPendingJobs);
+        Assert.Equal(JsModuleStatus.Evaluated, main.Status);
+        Assert.True(realm.GetProperty(realm.Global, "told").AsBoolean);
+    }
+
+    /// <summary>A dependency nobody asked about says that it has finished, whatever its importer still waits for.</summary>
+    [Fact]
+    public async Task ADependencyNeedsNoPromiseToSayThatItFinished()
+    {
+        var host = new Host
+        {
+            ["mem:/util"] = "export const x = 1;",
+            ["mem:/slow"] = "await null; export const y = 2;",
+            ["mem:/main"] = "import './util'; import './slow'; await new Promise(() => {}); export {};",
+        };
+        using var realm = ModuleRealm(out var map, host);
+        var main = await host.Load(realm, map, "./main");
+        main.Evaluate();
+
+        string Statuses() => string.Join(", ", new[] { "util", "slow", "main" }.Select(name =>
+            map.TryGetModule(new JsModuleKey("mem:/" + name), out var module) ? $"{name} {module.Status}" : name + " is missing"));
+
+        Assert.Equal("util Evaluated, slow EvaluatingAsync, main EvaluatingAsync", Statuses());
+        host.RunUntilIdle(realm);
+        Assert.Equal("util Evaluated, slow Evaluated, main EvaluatingAsync", Statuses());
+    }
+
     /// <summary>A host that asks a module for its namespace from <c>Resolve</c> is refused, linked or not.</summary>
     [Fact]
     public async Task ANamespaceIsRefusedWhileTheHostIsResolving()
@@ -138,6 +217,52 @@ public class VmModuleAdapterTests
         host.OnResolve = () => main.GetNamespace();
         var failure = await Assert.ThrowsAsync<JsModuleException>(() => host.Load(realm, map, "./other"));
         Assert.IsType<InvalidOperationException>(failure.InnerException);
+    }
+
+    /// <summary>
+    /// A graph is one artifact, whose format holds 65,535 constants, so two modules that each compile can be
+    /// too much together. The host's load fails to link and a guest's import rejects; neither is left waiting.
+    /// </summary>
+    [Fact]
+    public async Task AGraphThatCompilesOnlyInPartsFailsBothWaysToReachIt()
+    {
+        static string Strings(string prefix) =>
+            "export const all = [" + string.Join(",", Enumerable.Range(0, 33_000).Select(n => $"'{prefix}{n}'")) + "];";
+
+        var host = new Host { ["mem:/a"] = Strings("a"), ["mem:/main"] = "import './a';" + Strings("b") };
+        using var realm = ModuleRealm(out var map, host);
+        realm.EvaluateHostScript(
+            "globalThis.outcome = 'pending'; import('./main').then(() => { outcome = 'loaded'; }, e => { outcome = e.name; });",
+            "test:too-many-constants");
+        host.RunUntilIdle(realm);
+        Assert.Equal("SyntaxError", realm.GetProperty(realm.Global, "outcome").AsString);
+
+        var failure = await Assert.ThrowsAsync<JsModuleException>(() => host.Load(realm, map, "./main"));
+        Assert.Equal(JsModulePhase.Link, failure.Phase);
+        Assert.Contains("65,535", failure.Message);
+
+        // Alone, the other module is as good as ever.
+        Assert.Equal(JsModuleStatus.Linked, (await host.Load(realm, map, "./a")).Status);
+    }
+
+    /// <summary>
+    /// A realm whose instance has ended answers nothing any more, and its map can still be disposed: what
+    /// waited in the realm has nobody left to wait for it.
+    /// </summary>
+    [Fact]
+    public async Task TheMapOfARealmThatHasEndedCanBeDisposed()
+    {
+        var host = new Host { ["mem:/main"] = "await new Promise(() => {});", ["mem:/other"] = "export {};" };
+        using var realm = ModuleRealm(out var map, host);
+        var main = await host.Load(realm, map, "./main");
+        main.Evaluate();
+        realm.EvaluateHostScript("import('./other');", "test:ended");
+
+        Assert.ThrowsAny<Exception>(() => realm.EvaluateHostScript("for (;;);", "test:ended"));
+        Assert.ThrowsAny<Exception>(() => realm.EvaluateHostScript("1", "test:ended"));
+
+        map.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => main.Status);
     }
 
     /// <summary>
@@ -171,7 +296,7 @@ public class VmModuleAdapterTests
 
     private static IJsRealm ModuleRealm(out IJsModuleMap map, Host host)
     {
-        var realm = new VmEngineProvider { EnableModuleContract = true }.CreateRealm(JsRealmOptions.Default);
+        var realm = new VmEngineProvider().CreateRealm(JsRealmOptions.Default);
         map = ((IJsModules)realm).OpenModuleMap(host, new JsModuleOptions());
         return realm;
     }

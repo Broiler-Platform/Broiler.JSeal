@@ -279,7 +279,33 @@ internal partial class BroilerJsRealm : IJsRealm
         if (_moduleHostCalls != 0)
             ThrowIfInModuleHost();
 
-        return new RealmScope(_context, _ownsContext ? _pump : null);
+        return new RealmScope(this);
+    }
+
+    /// <summary>The managed id of the thread that opened the innermost of this realm's scopes, or 0.</summary>
+    private int _enteredBy;
+
+    /// <inheritdoc />
+    public bool IsEntered
+    {
+        get
+        {
+            ThrowIfDisposed();
+            return _enteredBy == Environment.CurrentManagedThreadId;
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// An entry costs this engine little, so there is little to save; what the turn gives the body is the
+    /// surroundings a host function has.
+    /// </remarks>
+    public void RunTurn(Action body)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+
+        using var scope = Enter();
+        body();
     }
 
     /// <remarks>
@@ -291,17 +317,24 @@ internal partial class BroilerJsRealm : IJsRealm
     /// </remarks>
     private readonly struct RealmScope : IDisposable
     {
+        private readonly BroilerJsRealm _realm;
         private readonly IJSContext? _previousContext;
         private readonly SynchronizationContext? _previousPump;
         private readonly bool _contextChanged;
         private readonly bool _pumpChanged;
+        private readonly int _previouslyEnteredBy;
 
-        /// <param name="pump">
-        /// The job pump to make current, or <see langword="null"/> to leave the thread's own
-        /// synchronization context in place — see the remarks on <see cref="Enter"/>.
-        /// </param>
-        internal RealmScope(JSContext context, SynchronizationContext? pump)
+        internal RealmScope(BroilerJsRealm realm)
         {
+            _realm = realm;
+            _previouslyEnteredBy = realm._enteredBy;
+            realm._enteredBy = Environment.CurrentManagedThreadId;
+
+            // The realm's own pump for a context this provider built; an adopted one leaves the thread's
+            // synchronization context in place. See the remarks on Enter.
+            var context = realm._context;
+            var pump = realm._ownsContext ? realm._pump : null;
+
             _previousContext = JSEngine.Current;
             _contextChanged = !ReferenceEquals(context, _previousContext);
             if (_contextChanged)
@@ -320,6 +353,8 @@ internal partial class BroilerJsRealm : IJsRealm
 
             if (_contextChanged)
                 JSEngine.CurrentContext = _previousContext;
+
+            _realm._enteredBy = _previouslyEnteredBy;
         }
     }
 

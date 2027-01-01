@@ -3,8 +3,6 @@ using System.Collections.Immutable;
 using Broiler.VM;
 using Broiler.VM.Abstractions;
 using Broiler.VM.Profile.JavaScript;
-using Broiler.VM.Profile.JavaScript.Compiler;
-using Broiler.VM.Profile.JavaScript.Format;
 
 namespace Broiler.JSeal.Vm;
 
@@ -17,22 +15,18 @@ internal sealed class VmSession : IDisposable
     /// <summary>The caller identity this provider verifies its artifacts under.</summary>
     private const string Caller = "broiler-jseal-vm://realm";
 
-    /// <summary>The smallest legal program, compiled once for the process.</summary>
-    /// <remarks>
-    /// THE REALM NEEDS AN INSTANCE AND AN INSTANCE NEEDS AN ARTIFACT, so this makes one. Nothing in it
-    /// runs: what matters is that instantiating it is the moment the profile builds a realm and hands
-    /// it over. So nothing about it depends on a realm's options, forced strictness included, which is
-    /// an argument of each evaluation, and verification only reads it.
-    /// </remarks>
-    private static readonly Lazy<byte[]> Bootstrap = new(CompileBootstrap);
-
-    private static readonly ImmutableArray<VmCeilingSpec> Ceilings = DefaultCeilings();
-
     private readonly VmRuntime _runtime;
     private VmVerifiedArtifact? _artifact;
     private VmInstance? _instance;
 
-    private VmSession(VmRuntime runtime) => _runtime = runtime;
+    private VmSession(VmRuntime runtime, ulong instructions)
+    {
+        _runtime = runtime;
+        InstructionsPerEntry = instructions;
+    }
+
+    /// <summary>How many instructions one entry may run.</summary>
+    internal ulong InstructionsPerEntry { get; }
 
     /// <summary>The instance a turn is asked of.</summary>
     internal VmInstance Instance => _instance!;
@@ -41,13 +35,11 @@ internal sealed class VmSession : IDisposable
     /// Builds the realm <paramref name="bridge"/> is handed, or throws having disposed whatever part of
     /// it was built.
     /// </summary>
-    internal static VmSession Open(VmHostBridge bridge, VmSourceProvider sources, bool moduleContract)
+    internal static VmSession Open(VmHostBridge bridge, VmSourceProvider sources, ulong instructions)
     {
-        var catalog = VmCatalog.CreateBuilder()
-            .Add(JavaScriptProfile.DescriptorHostingRealms(bridge))
-            .Build();
-
-        var created = VmRuntime.Create(catalog, Options(sources, moduleContract));
+        var profile = sources.Form.Profile(bridge);
+        var catalog = VmCatalog.CreateBuilder().Add(profile).Build();
+        var created = VmRuntime.Create(catalog, Options(sources, VmAllowances.For(profile, instructions)));
 
         if (!created.TryGetRuntime(out var runtime))
         {
@@ -55,11 +47,11 @@ internal sealed class VmSession : IDisposable
                 $"the Broiler.VM runtime refused creation: {created.Outcome}/{created.Reason}");
         }
 
-        var session = new VmSession(runtime);
+        var session = new VmSession(runtime, instructions);
 
         try
         {
-            session.Instantiate(bridge);
+            session.Instantiate(bridge, sources.Form);
             return session;
         }
         catch
@@ -69,16 +61,10 @@ internal sealed class VmSession : IDisposable
         }
     }
 
-    private void Instantiate(VmHostBridge bridge)
+    private void Instantiate(VmHostBridge bridge, VmForm form)
     {
-        var descriptor = new VmArtifactDescriptor(
-            JavaScriptProfile.Id,
-            JsFormat.FormatVersion,
-            JavaScriptProfile.WideManifest,
-            default,
-            VmCallerIdentity.FromCanonicalIdentity(Caller));
-
-        var verified = _runtime.Verify(in descriptor, Bootstrap.Value, CancellationToken.None);
+        var descriptor = VmForm.Artifact(Caller);
+        var verified = _runtime.Verify(in descriptor, form.Bootstrap, CancellationToken.None);
 
         if (!verified.TryGetArtifact(out _artifact))
         {
@@ -110,35 +96,9 @@ internal sealed class VmSession : IDisposable
         _runtime.Dispose();
     }
 
-    private static byte[] CompileBootstrap()
-    {
-        var compiled = JsCompiler.Compile(
-            [new JsScriptUnit("bootstrap", string.Empty, SliceParseOptions.Script, false, Caller)],
-            [],
-            new JsCompileRequest());
-
-        return compiled is { Succeeded: true, Artifact: { } artifact }
-            ? artifact
-            : throw new JsEngineException("the Broiler.VM front end refused an empty program");
-    }
-
-    private static ImmutableArray<VmCeilingSpec> DefaultCeilings()
-    {
-        var ceilings = ImmutableArray.CreateBuilder<VmCeilingSpec>();
-
-        foreach (var dimension in VmBudgetDimensions.All)
-        {
-            ceilings.Add(dimension is VmBudgetDimension.LiveRuntimes
-                ? VmCeilingSpec.AdoptParentRemaining(dimension)
-                : VmCeilingSpec.AdoptProfileDefault(dimension));
-        }
-
-        return ceilings.ToImmutable();
-    }
-
     /// <summary>
-    /// The runtime this provider builds: the host-surface permission, and a compiler behind
-    /// <c>eval</c>.
+    /// The runtime this provider builds: the host-surface permission, a compiler behind <c>eval</c>, and
+    /// the module map's answers.
     /// </summary>
     /// <remarks>
     /// <b>The host-surface capability is registered with a handler that does nothing, and that is
@@ -146,7 +106,7 @@ internal sealed class VmSession : IDisposable
     /// it is a composition saying that this runtime's realms may have host objects in them, which is
     /// the permission the whole seam hangs on.
     /// </remarks>
-    private static VmRuntimeCreationOptions Options(VmSourceProvider sources, bool moduleContract)
+    private static VmRuntimeCreationOptions Options(VmSourceProvider sources, ImmutableArray<VmCeilingSpec> ceilings)
     {
         var capabilities = ImmutableArray.CreateBuilder<VmCapabilityRegistration>();
 
@@ -161,24 +121,19 @@ internal sealed class VmSession : IDisposable
         capabilities.Add(VmCapabilityRegistration.ArtifactProvider(
             JavaScriptProfile.SourceProviderCapability, sources));
 
-        // THE RESOLVER ONLY FOR A MODULE REALM. The profile asks it to confirm every resolution of
-        // a module graph before linking it (JSD-0024 section 15.1), and a realm that answers module
-        // requests from no map has none to confirm; leaving it unregistered keeps such a realm's
-        // module artifacts refused exactly as before the contract existed.
-        if (moduleContract)
-        {
-            capabilities.Add(VmCapabilityRegistration.Value(
-                JavaScriptProfile.ResolveCapability,
-                (VmBytes argument, out VmOpaqueRef answer) =>
-                {
-                    answer = default;
-                    return sources.ConfirmResolution(argument.Span) ? VmHostCallOutcome.Completed : VmHostCallOutcome.Refused;
-                }));
-        }
+        // The profile asks this to confirm every resolution of a module graph before linking it
+        // (JSD-0024 section 15.1). A realm with no open map confirms none, so it links none.
+        capabilities.Add(VmCapabilityRegistration.Value(
+            JavaScriptProfile.ResolveCapability,
+            (VmBytes argument, out VmOpaqueRef answer) =>
+            {
+                answer = default;
+                return sources.ConfirmResolution(argument.Span) ? VmHostCallOutcome.Completed : VmHostCallOutcome.Refused;
+            }));
 
         return new VmRuntimeCreationOptions(
             aggregateBudget: null,
-            ceilings: Ceilings,
+            ceilings: ceilings,
             maxSuspendedResidency: TimeSpan.FromMinutes(1),
             maxLiveSuspendedOperations: 1,
             guestLoadBounds: VmGuestLoadBoundsSpec.AdoptProfileMaxima,

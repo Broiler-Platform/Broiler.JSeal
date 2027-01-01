@@ -5,7 +5,8 @@ using Broiler.JSeal.Vm;
 namespace Broiler.JSeal.Tests;
 
 /// <summary>
-/// Names the Broiler.VM JSEAL provider so this build's conformance run includes it.
+/// Names the Broiler.VM JSEAL provider so this build's conformance run includes it, once as a host gets it,
+/// running machine code, and once interpreted, as an engine of its own: every shared case runs both ways.
 /// </summary>
 internal static class VmProviderRegistration
 {
@@ -14,6 +15,7 @@ internal static class VmProviderRegistration
     {
         BroilerJsEngineProvider.Register();
         VmEngineProvider.Register();
+        JsEngineRegistry.Register(new VmEngineProvider(VmExecution.Interpreted) { Name = "broiler-vm-interpreted" });
     }
 }
 

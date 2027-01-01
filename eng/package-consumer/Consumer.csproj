@@ -11,6 +11,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <DefineConstants Condition="'$(Provider)' == 'Vm'">$(DefineConstants);CONSUMER_VM</DefineConstants>
     <DefineConstants Condition="'$(Provider)' == 'Both'">$(DefineConstants);CONSUMER_BOTH</DefineConstants>
+    <DefineConstants Condition="'$(PublishAot)' == 'true'">$(DefineConstants);CONSUMER_AOT</DefineConstants>
   </PropertyGroup>
   <!-- Only the selected provider is direct. Its package must supply the contracts transitively. -->
   <ItemGroup Condition="'$(Provider)' != 'Both'">

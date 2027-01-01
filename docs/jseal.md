@@ -95,6 +95,16 @@ and [IJsClone.cs](../Broiler.JSeal/Realm/IJsClone.cs). Error and DomError return
 the callback to throw; callers must not assume an engine-specific CLR type from those factories.
 Unsupported capabilities use JsCapabilityUnavailableException.
 
+**`IJsRealm.RunTurn` makes one entry of many operations.** Outside the realm's own code, every operation
+enters the realm by itself, and on Broiler.VM an entry is an invocation of the instance. A host that
+installs a document's members, or reads many properties in a row, does it in a turn and enters once. A
+turn changes no answer, drains no jobs, and lets what its body throws leave as it was thrown. The body
+may run on another thread than the caller's, as host functions do; the caller waits, and its execution
+context flows into the body. `IsEntered` answers whether the calling thread is inside the realm - in its
+script, in a host function or a job, or in a turn - which a host asks before a microtask checkpoint. Both
+members have default bodies, so an out-of-tree provider still compiles: `RunTurn` runs its body, and
+`IsEntered` throws `NotSupportedException`.
+
 **`IsFunction` reports callability, including callable proxies.** The Broiler.JS provider uses the
 engine's `IsFunction` predicate before classifying general objects. It retains the proxy's own
 identity, without reading guest properties or unwrapping its target. Revocation leaves a callable
@@ -235,6 +245,21 @@ another realm's API invokes them. A host that hands a permissive realm's `eval`,
 ShadowRealm into a restricted realm has granted it compilation on Broiler.JS, which does not check
 which realm minted a handle. Broiler.VM refuses such foreign handles at the crossing.
 
+### Compiled host script
+
+The VM provider compiles a host script once per process and [form](#how-a-vm-realm-runs-its-programs).
+The program is kept under a hash of the whole request - the text, its label and whether it is forced
+strict - and later realms run it without compiling. At most 16 MiB of programs are kept; the least recently used make room. Classic scripts,
+dynamic source and everything a guest compiles are never kept and never looked up: how long a script
+takes to load is measurable, and a store shared by every document would tell a page what had been loaded
+before it. For the same reason a host must not put a page's data into the text of a host script; it
+passes the data as values. The
+[cache tests](../Broiler.JSeal.Tests/VmScriptCacheTests.cs) pin this.
+
+HtmlBridge evaluates eight script files of its own (137 KB) in every document's realm. As machine code that
+takes about 450 ms in the first realm and 110 to 150 ms in each later one, since the code is written afresh
+for every realm; interpreted, 250 ms and then 40 to 100 ms. Broiler.JS takes 600 to 1,000 ms in every realm.
+
 ### Source identity
 
 Each evaluation selects one diagnostic identity with `JsRealmOptions.SourceLabelFor`: a non-blank
@@ -286,8 +311,9 @@ external browser. Flag values are public contract and are pinned by a test; a ne
 | GlobalIsVariableScope, ReentrantHostCalls | Yes | Yes |
 | BinaryData | Yes; SharedArrayBuffer excluded from byte reads | Yes; creation checks binary intrinsics |
 | StructuredClone | Yes | Yes (I18); creation checks one clone at handover |
-| WorkerRealms | Yes, including structured clone transfer | No; a transfer carrier is single-use (I18) |
-| Modules, DynamicImport | Only when ModuleSupport returns true | No |
+| WorkerRealms | Yes, including structured clone transfer | Yes, including structured clone transfer (I18) |
+| Modules, DynamicImport | Only when ModuleSupport returns true, and then not the contract below | Yes (I13) |
+| JobContexts | No; refuses to build or adopt a realm that asks for it | Yes |
 
 The [JS provider](../Broiler.JSeal.BroilerJs/BroilerJsEngineProvider.cs) treats a missing, false or
 throwing ModuleSupport callback as unsupported. Its Modules package also supplies ordinary arguments
@@ -296,15 +322,64 @@ module integration, not the JSEAL module contract below.
 
 ### Modules
 
-The optional module contract designed by I09 exists since I10: `IJsModules`, `IJsModuleHost`,
-`IJsModuleMap`, `IJsModule` and their value types, in the contracts assembly with no new references.
-No provider advertises Modules or DynamicImport for the contract yet (the host-asserted ModuleSupport
-callback above is separate), and no realm from a registered provider or from adoption implements
-`IJsModules`. The Broiler.JS adapter is reached only through an internal, test-only provider option
-until I13. It runs static graphs through the engine's own module loader, compiles module code strict,
-and refuses, at link time and with the reason, the graphs it can see the pinned engine would run
-wrongly, including every module that contains `import()`; the VM adapter is I11. [The module contract design](jseal.modules.md#i10-implementation-status) records what
-the adapter does, each refusal, and the remaining gaps.
+The optional module contract designed by I09 is `IJsModules`, `IJsModuleHost`, `IJsModuleMap`,
+`IJsModule` and their value types. **Every Broiler.VM realm implements it**, and the provider declares
+Modules and DynamicImport (I13): a host opens the realm's one map, resolves and loads what the map asks
+for, and evaluates what it answers.
+
+```csharp
+var map = ((IJsModules)realm).OpenModuleMap(host, new JsModuleOptions());
+var loading = map.LoadAsync("./main.js", JsModuleReferrer.Host(null));
+// ... the host runs its queue: realm tasks and jobs, until both are empty ...
+var main = await loading;          // linked, not evaluated
+var done = main.Evaluate();        // a promise of the realm, settled by DrainJobs
+```
+
+In a realm whose host opens no map, a guest's `import()` rejects with a `TypeError`. A map answers for
+what it has in hand: disposing it rejects every import and evaluation promise it had not settled.
+
+Broiler.JS declares neither flag for the contract (the host-asserted ModuleSupport callback above is
+separate), and no realm from its registered provider or from adoption implements `IJsModules`. Its
+adapter is reached only through an internal, test-only provider option. It runs static graphs through
+the engine's own module loader, compiles module code strict, and refuses, at link time and with the
+reason, the graphs it can see the pinned engine would run wrongly, including every module that contains
+`import()`. [The module contract design](jseal.modules.md) holds the rules, what each adapter does, each
+refusal, and the remaining gaps.
+
+### Whose job is it
+
+A realm may speak for more than one party: a page, and the frames in it. Which of them is speaking is the
+host's own state, switched before a frame's script runs and switched back after it. A promise reaction runs
+later than that, when the queue is drained and the page is speaking, and would run with the page's cookies,
+address and rights. So the host may say whose a job is:
+
+```csharp
+sealed class Frames : IJsJobContexts
+{
+    // Asked as script registers a callback: who is speaking now?
+    public object? Capture() => _speaking;
+
+    // Asked when the job is due: run it as that one, or leave it out if its document has gone.
+    public void Run(object? context, Action job)
+    {
+        if (context is not Document { IsCurrent: true } document) return;
+        using (Speak(document)) job();
+    }
+}
+
+if (provider.Capabilities.HasFlag(JsCapabilities.JobContexts))
+    realm = provider.CreateRealm(new JsRealmOptions { JobContexts = frames });
+```
+
+These are ECMAScript's `HostMakeJobCallback` and `HostCallJobCallback`. [IJsJobContexts](../Broiler.JSeal/Realm/IJsJobContexts.cs)
+lists what is asked about: promise reactions, `await`, thenables and what an `import()` leads to, however late
+the module map completes it. Jobs the host queues itself are not. (A `FinalizationRegistry` would be asked
+about too, but a VM realm never runs its cleanup, which the language permits.) A realm built without the
+option is not asked and does not pay for it.
+
+It is a boundary between parties, so nothing about it is silent: a provider that cannot ask refuses to build
+the realm, and a host that raises an error instead of answering ends the entry that asked, rather than have
+a callback run as the wrong party.
 
 ### Capability coverage
 
@@ -318,34 +393,35 @@ accounts for every single flag, for every registered provider:
 - **Refusal.** Each flag a provider does not declare that gates a contract member gets its own row of
   `AnUndeclaredCapabilityIsAnExplicitRefusalNotAPass`. That row asserts the realm lacks the flag and
   calls the gated member, which must throw JsCapabilityUnavailableException, the contract's documented
-  rule and nothing more. Test reports therefore list each refusal by provider and flag. A refusal is
-  never counted as a witness. Only the WorkerRealms refusal (broiler-vm) runs
-  today; the other specified refusals are checked only for existence until a provider without the
-  flag is registered.
+  rule and nothing more. The module flags gate no member: a realm without Modules does not implement
+  `IJsModules`, and an `import()` in one without DynamicImport rejects. JobContexts gates an option of the
+  realm's creation. Test reports therefore list each refusal by provider and flag. A refusal is never counted
+  as a witness. The refusals that run today are those of the two module flags and JobContexts, from
+  broiler-js; the other specified refusals are checked only for existence until a provider without the flag
+  is registered.
 - **Absence only.** GlobalIsVariableScope and ReentrantHostCalls gate no member, and the contract does
   not say what an engine without them does. Their rows,
   `AnUndeclaredCapabilityWithNoGatedMemberIsOnlyAbsent`, assert only that the realm does not declare
   them. No registered provider produces one.
-- **Gap.** Modules and DynamicImport have no witness yet. The module API is designed in I09
-  ([the module contract design](jseal.modules.md)) and exists since I10; its provider-neutral cases
-  run through the providers' internal gate, and I13 turns them into these witnesses. Until then, a
-  provider declaring either flag fails the suite. A provider that does not declare them gets a row of
-  `AnUndeclaredCapabilityWithNoContractIsARecordedGap`, never a refusal row, and the two missing
-  witnesses appear in every run as skipped tests (`TheModulesWitnessIsNotExercisedUntilI13`,
-  `TheDynamicImportWitnessIsNotExercisedUntilI13`).
 
-A kind with no row in a build (for example refusals in Release, where broiler-js declares every flag
-but the gaps) reports one placeholder row, `(no registered provider lacks one)`, which asserts that
-the kind really is empty; xUnit 2 fails a theory with no data.
+A kind with no row in a build (for example absence only) reports one placeholder row,
+`(no registered provider lacks one)`, which asserts that the kind really is empty; xUnit fails a theory
+with no data. In Release the witnesses of the module flags and of JobContexts have no rows, because no
+registered provider declares the flags, and are reported as skipped.
+
+The module flags' two witnesses are the shortest path through the contract. A provider that declares
+Modules also passes every provider-neutral case of it
+([JsealConformanceTests.Modules.cs](../Broiler.JSeal.Tests/JsealConformanceTests.Modules.cs)); an adapter
+with a gap cannot declare the flag.
 
 Meta-tests resolve witness names by reflection and check that each witness takes rows from its own
 flag, requiring at most HostScriptSource besides it, so a provider that declares a flag without some
 unrelated one is still witnessed. They also check that every provider/flag pair is witnessed,
-refused, absent-only or a recorded gap, exactly once. A removed
+refused or absent-only, exactly once. A removed
 witness, a renamed witness or a provider dropped from witness rows fails the suite. In Release-VM,
-the suite checks registered identities rather than a count: both broiler-js and broiler-vm run the
-Document witnesses and StructuredClone; broiler-js witnesses WorkerRealms; broiler-vm reports one
-refusal, WorkerRealms. Release registers only broiler-js. These checks inventory capability claims. They do not
+the suite checks registered identities rather than a count: broiler-js and broiler-vm, which runs a second
+time as broiler-vm-interpreted, run every witness but those of the module flags and JobContexts, which
+broiler-vm runs and broiler-js refuses. Release registers only broiler-js. These checks inventory capability claims. They do not
 prove complete engine semantics.
 
 **Same-realm structured clone (StructuredClone, I18).** J18 decided that same-realm cloning needs its
@@ -359,9 +435,14 @@ cover cycles, the brands the engines support, uncloneable values, holes, accesso
 wrappers and array properties, transfer failure atomicity, source detachment and destination-realm
 ownership. The VM provider declares StructuredClone since its `0.1.0-preview.4` pin, over the
 profile's own carrier (`JsHostRealm.DetachClone`/`AdoptClone`), and passes every shared case with no
-gap. It does not declare WorkerRealms: the profile makes a carrier holding transferred bytes
-single-use, which contradicts `IJsClone.Adopt`'s promise of repeatable adoption, so its `Detach` and
-`Adopt` run only behind an internal test gate.
+gap.
+
+**A transfer is adopted once (WorkerRealms, I18).** `Detach` makes a carrier that belongs to no realm and
+may outlive the one that made it. Without a transfer list it may be adopted any number of times, each
+adoption an independent copy. With one, what was transferred goes to one receiver, as HTML delivers it:
+the first adoption to begin has it, on whichever thread, and every later one is refused with
+`JsEngineException`. Both providers enforce it. `IJsClone.Adopt` used to promise repeatable adoption for
+both, which no host relied on and Broiler.VM does not offer: it moves the bytes instead of copying them.
 
 The flag says that `Clone` works and that a refused value fails with `JsEngineException`; it does not
 certify that a provider's engine answers every value as HTML's StructuredSerialize does. The known
@@ -381,13 +462,76 @@ A host that must give pages HTML's exact answers on Broiler.JS checks these valu
 calling `Clone`. The Broiler.JS rows are an upstream clone fix taken through a pin update.
 
 The [VM provider](../Broiler.JSeal.Vm/VmEngineProvider.cs) owns one runtime, verified bootstrap artifact
-and instance per realm. It reuses the active execution step for callbacks and opens a host turn for
-external calls. Promises, buffer reads and writes, and deletions on an exotic object are operations of
+and instance per realm. It takes what the profile installs for its command line and for test262
+(`print`, `read` and `$262`) off the global before any script runs. Every optional surface of the
+profile is admitted, Intl and Temporal with the CLDR data of `Broiler.VM.Profile.JavaScript.Intl`.
+**Local time is UTC and the default locale is `en-US`** in every VM realm, whatever the host's are: the
+profile takes neither from its composition yet (VM JSD-0053 section 7), where Broiler.JS uses the
+process's. It reuses the active execution step
+for callbacks and opens a host turn for external calls. Promises, buffer reads and writes, and deletions on an exotic object are operations of
 the profile's host surface and reach no global a page can replace; an indexed setter goes through
-`Proxy` and `Reflect.set`, both captured when the realm was created. Clone refuses
-StructuredClone, Detach and Adopt refuse WorkerRealms, and ClassifyTransferable returns
-NotTransferable on a live VM realm. These mechanisms
+`Proxy` and `Reflect.set`, both captured when the realm was created. These mechanisms
 do not expand the threading contract or provide unhandled-rejection reporting.
+
+### How a VM realm runs its programs
+
+Every program of a VM realm is universal bytecode, translated from what the front end compiles, and runs in
+one of two ways (`VmExecution`):
+
+- **Machine code.** The VM's verifier writes code for the processor from the bytecode it has just checked,
+  onto a page that becomes executable only once it can no longer be written. No machine code is ever taken
+  from a file, a page or a cache.
+- **Interpreted.** A loop reads the bytecode.
+
+```csharp
+var provider = new VmEngineProvider();                             // machine code if it can, else interpreted
+var strictly = new VmEngineProvider(VmExecution.MachineCode);      // or PlatformNotSupportedException
+if (provider.Execution is VmExecution.Interpreted) { /* tell the user it will be slow */ }
+```
+
+The registered provider runs machine code where `VmEngineProvider.CanRunMachineCode`: on x86-64 and ARM64,
+on Windows and Linux, in a process the system lets make memory it has written executable. A hardened system
+or a sandbox may refuse that, and Native AOT leaves no other engine to turn to, so the provider interprets
+there rather than fail; `Execution` and `Description` say which it is, and a host that would rather stop asks
+for machine code by name. Both ways give the same answers: the conformance suite runs every shared case both
+ways, as `broiler-vm` and `broiler-vm-interpreted`, and
+[VmExecutionTests](../Broiler.JSeal.Tests/VmExecutionTests.cs) counts what executed the instructions of every
+kind of program - scripts, eval, `Function`, jobs, modules and imports.
+
+Measured on x86-64 Linux, milliseconds, best of four:
+
+| | Profile's own container (before) | Interpreted | Machine code |
+| --- | --- | --- | --- |
+| `fib(25)` | 204 | 96 | 11 |
+| 300,000 objects with a method call each | 717 | 270 | 64 |
+| Loading 137 KB of script for the first time | 125 | 188 | 270 |
+
+Loading costs more than it did, because the program is translated and its code written as well.
+
+**Every entry into a VM realm has an allowance of its own**: a script, a call, a drain of the job queue, or
+all that a host does in one `RunTurn`. Nothing it spends adds up over the life of a document. An entry may
+run ten billion instructions. As machine code an endless loop spends them in 20 seconds to a few minutes,
+depending on what it does. A loop inside one of the engine's own functions is charged less than it takes:
+`indexOf` over an object that says it has 2^53 elements goes on for a quarter of an hour, and `fill` until
+time runs out. Everything else has the most the VM's profile admits. Time is not what ends a script, because
+it also passes while a host function waits, for a dialog the user has left open for instance; its limit is
+an hour.
+
+An entry that spends its allowance **ends the realm**. The host gets a `JsEngineException` whose
+`RealmEnded` is true and whose message says what was spent, and so does every later attempt. A host that
+sees it stops feeding the realm timers and events, disposes of it and tells the user, as a browser does for
+a page that has crashed. What a realm *holds* is one amount for all of its life, 2 GiB, and
+[is not given back yet](roadmap.md).
+
+One operation may also meet a limit of the profile's own, as a regular expression does that has too much to
+remember. That ends the entry, which cannot catch it, and not the realm: `RealmEnded` is false, and the
+message names the reason.
+
+Source may nest as deeply as the VM's compiler can take: 170 functions in each other, or 500 branches of one
+`else if`. Deeper source is a `SyntaxError`.
+
+Both the contracts and this provider are marked compatible with Native AOT, and the package check publishes
+its VM consumer that way: one executable that still writes and runs machine code.
 
 ## Registration and selection
 

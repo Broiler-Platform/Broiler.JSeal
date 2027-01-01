@@ -21,7 +21,7 @@ public sealed class BroilerJsEngineProvider : IJsEngineProvider, IJsRealmAdoptio
     /// Null, false or a throwing callback leaves Modules and DynamicImport absent. A true result advertises
     /// both flags. The flags then describe the host's own module integration, not JSEAL's: the
     /// <see cref="IJsModules"/> contract is reached only through the internal
-    /// <see cref="EnableModuleContract"/> gate until I13 (see <c>docs/jseal.modules.md</c> for the
+    /// <see cref="EnableModuleContract"/> gate (see <c>docs/jseal.modules.md</c> for the
     /// pending owner decision on this callback). Referencing the Modules package alone is not evidence
     /// of module execution through JSEAL; that package also supplies ordinary arguments-object support.
     /// </remarks>
@@ -100,14 +100,14 @@ public sealed class BroilerJsEngineProvider : IJsEngineProvider, IJsRealmAdoptio
     /// <remarks>
     /// <para>
     /// Internal, and reachable only from the assemblies named by <c>InternalsVisibleTo</c>; the
-    /// instance the module initializer registers never sets it. I13 removes it when it publishes the
-    /// module capabilities.
+    /// instance the module initializer registers never sets it. It goes when this provider declares the
+    /// module capabilities, as Broiler.VM's went.
     /// </para>
     /// <para>
     /// <b>It adds no capability.</b> Broiler.JS 0.1.0-preview.3 keeps the module semantics
     /// <see cref="JsCapabilities.Modules"/> promises, but the adapter does not route <c>import()</c>
-    /// through the map, refusing a module that calls it at link time, and publishing the flags is I13's
-    /// decision (see <c>docs/jseal.modules.md</c>). A gated realm therefore reports the same flags as
+    /// through the map, refusing a module that calls it at link time, and has other gaps the shared cases
+    /// record (see <c>docs/jseal.modules.md</c>). A gated realm therefore reports the same flags as
     /// any other realm from this provider. Adopted realms never implement the interface.
     /// </para>
     /// </remarks>
@@ -116,7 +116,7 @@ public sealed class BroilerJsEngineProvider : IJsEngineProvider, IJsRealmAdoptio
     /// <inheritdoc />
     public IJsRealm CreateRealm(JsRealmOptions options)
     {
-        ArgumentNullException.ThrowIfNull(options);
+        RefuseJobContexts(options);
         return EnableModuleContract ? new BroilerJsModuleRealm(this, options) : new BroilerJsRealm(this, options);
     }
 
@@ -130,7 +130,7 @@ public sealed class BroilerJsEngineProvider : IJsEngineProvider, IJsRealmAdoptio
     /// </remarks>
     public bool TryAdopt(object engineRealm, JsRealmOptions options, [NotNullWhen(true)] out IJsRealm? realm)
     {
-        ArgumentNullException.ThrowIfNull(options);
+        RefuseJobContexts(options);
 
         if (engineRealm is Broiler.JavaScript.Engine.JSContext context)
         {
@@ -140,6 +140,18 @@ public sealed class BroilerJsEngineProvider : IJsEngineProvider, IJsRealmAdoptio
 
         realm = null;
         return false;
+    }
+
+    /// <summary>
+    /// Refuses a realm that is to ask its host about jobs, which this engine cannot: built without, it would
+    /// run one party's callbacks as another.
+    /// </summary>
+    private void RefuseJobContexts(JsRealmOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (options.JobContexts is not null)
+            throw new JsCapabilityUnavailableException(Name, JsCapabilities.JobContexts);
     }
 
     // One instance, however often and from whichever thread it is registered: a new one per call would

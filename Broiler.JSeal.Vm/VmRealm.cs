@@ -25,7 +25,7 @@ namespace Broiler.JSeal.Vm;
 /// property read and listener dispatch afterwards happens inside a step already.
 /// </para>
 /// </remarks>
-internal partial class VmRealm : IJsRealm
+internal sealed partial class VmRealm : IJsRealm, IJsModules
 {
     private readonly VmSession _session;
     private readonly VmHostBridge _bridge;
@@ -33,6 +33,12 @@ internal partial class VmRealm : IJsRealm
     private readonly JsRealmOptions _options;
 
     private bool _disposed;
+
+    /// <summary>What ended the realm, once something has.</summary>
+    private string? _ended;
+
+    /// <summary>Whether a turn is running, which is asked and answered from more than one thread.</summary>
+    private bool _turning;
 
     internal VmRealm(
         VmSession session,
@@ -68,6 +74,28 @@ internal partial class VmRealm : IJsRealm
             ThrowIfDisposed();
             ThrowIfInModuleHost();
             return _bridge.Global;
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One turn of the profile's, with the realm's step open for all of it, so that every crossing in it is
+    /// the in-step case of <see cref="InStep{TState, TResult}"/>.
+    /// </remarks>
+    public void RunTurn(Action body)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+
+        InStep(body, static (_, body) => body());
+    }
+
+    /// <inheritdoc />
+    public bool IsEntered
+    {
+        get
+        {
+            ThrowIfDisposed();
+            return Host.IsCurrent;
         }
     }
 
@@ -125,12 +153,38 @@ internal partial class VmRealm : IJsRealm
     /// turn is an invocation, so an exception escaping it would be flattened into an outcome and a
     /// reason, and a page's own <c>TypeError</c> would reach the bridge as "the invocation faulted".
     /// Capturing it on the way out keeps a guest throw a guest throw.
+    /// <para>
+    /// <b>A turn that spends its allowance ends the realm</b> (<see cref="VmAllowances"/>). What was raised
+    /// under it then says only that it was cut off, so the outcome is asked first, and the cause is kept: the
+    /// VM answers any later turn that the instance is over, and not why.
+    /// </para>
     /// </remarks>
     private TResult InTurn<TState, TResult>(TState state, Func<JsHostRealm, TState, TResult> body)
     {
+        // The bridge holds one crossing. A second thread would put its own in the place of the one about to run,
+        // and that one's caller would be handed nothing as if it were the answer.
+        if (Interlocked.Exchange(ref _turning, true))
+            throw new InvalidOperationException("The realm is in use on another thread. It is one thread's at a time.");
+
+        try
+        {
+            return Turn(state, body);
+        }
+        finally
+        {
+            Volatile.Write(ref _turning, false);
+        }
+    }
+
+    private TResult Turn<TState, TResult>(TState state, Func<JsHostRealm, TState, TResult> body)
+    {
+        if (_ended is { } cause)
+            throw Ended(cause, null);
+
         var result = default(TResult);
         ExceptionDispatchInfo? failure = null;
 
+        _bridge.Raised = null;
         _bridge.Pending = asked =>
         {
             try
@@ -146,16 +200,37 @@ internal partial class VmRealm : IJsRealm
         var request = new VmInvocationRequest(new VmUtf8Text(TurnEntryPoint));
         var outcome = _session.Instance.Invoke(in request, CancellationToken.None);
 
-        failure?.Throw();
-
         if (outcome.Outcome is not VmOutcome.Normal)
         {
-            throw new JsEngineException(
-                $"the Broiler.VM instance answered {outcome.Outcome}/{outcome.Reason} for a host turn");
+            var answer = $"the Broiler.VM instance answered {outcome.Outcome}/{outcome.Reason} for a host turn";
+
+            // An instance that has not faulted goes on: this was the end of the turn and not of the realm.
+            if (_session.Instance.State is not VmInstanceState.Faulted)
+            {
+                if (_bridge.Raised is { } raised)
+                    throw new JsEngineException($"The host raised an error where the engine cannot go on without its answer: {raised.Message}", raised);
+
+                // What an entry may spend is counted and named (below). This is a bound inside one operation.
+                throw new JsEngineException(
+                    outcome.Reason is VmReason.AllowanceExhausted
+                        ? "The task was ended because one operation in it met a limit of the Broiler.VM profile, as a regular expression does that has too much to remember. The realm goes on."
+                        : answer,
+                    failure?.SourceException);
+            }
+
+            _ended = outcome.Outcome is VmOutcome.ResourceExhaustion
+                ? VmAllowances.Spent(outcome.Diagnostics, _session.InstructionsPerEntry)
+                : answer;
+
+            throw Ended(_ended, failure?.SourceException);
         }
 
+        failure?.Throw();
         return result!;
     }
+
+    private static JsEngineException Ended(string cause, Exception? cut) =>
+        new($"The realm has ended: {cause}.", cut) { RealmEnded = true };
 
     /// <summary>The profile's name for a turn, in the encoding a request carries.</summary>
     private static readonly byte[] TurnEntryPoint =
@@ -215,7 +290,7 @@ internal partial class VmRealm : IJsRealm
 
         // The module map first: its loads are cancelled and its waiters released while the
         // instance still exists, and nothing it does afterwards reaches the realm.
-        _moduleMap?.Dispose();
+        _moduleMap?.DisposeWithRealm();
 
         _session.Dispose();
     }

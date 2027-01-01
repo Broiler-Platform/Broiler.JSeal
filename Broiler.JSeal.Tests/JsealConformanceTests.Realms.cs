@@ -10,6 +10,49 @@ namespace Broiler.JSeal.Tests;
 /// </summary>
 public partial class JsealConformanceTests
 {
+    // ── what a new realm has ───────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [MemberData(nameof(Engines))]
+    public void ANewRealmHasNoneOfItsEnginesShell(string engine)
+    {
+        using var realm = NewRealm(engine);
+
+        // An engine's own command line and conformance suite need globals a page must not find: what
+        // prints and reads files, and test262's $262, which makes realms the host has no part in,
+        // starts agents and detaches buffers.
+        foreach (var name in new[] { "$262", "print", "read" })
+        {
+            Assert.True(realm.GetProperty(realm.Global, name).IsUndefined, $"'{engine}' leaves '{name}' in a realm");
+            Assert.False(realm.HasProperty(realm.Global, name));
+        }
+
+        Assert.Equal(
+            "undefined,undefined,undefined",
+            Eval(realm, "[typeof $262, typeof print, typeof read].join()", "test:shell"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Engines))]
+    public void ANewRealmHasIntlAndTemporal(string engine)
+    {
+        using var realm = NewRealm(engine);
+
+        // An engine may leave both out, and a page does not expect it to. Each line needs locale data.
+        foreach (var (expression, expected) in new[]
+        {
+            ("new Intl.NumberFormat('de-DE').format(1234.5)", "1.234,5"),
+            ("(1234.5).toLocaleString('de-DE')", "1.234,5"),
+            ("new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(2026, 11, 31)))", "31.12.2026"),
+            ("['z', '\u00e4', 'a'].sort(new Intl.Collator('de').compare).join()", "a,\u00e4,z"),
+            ("new Intl.PluralRules('en', { type: 'ordinal' }).select(2)", "two"),
+            ("Temporal.PlainDate.from('2026-12-31').add({ days: 1 }).toString()", "2027-01-01"),
+        })
+        {
+            Assert.Equal((expression, expected), (expression, Eval(realm, expression, "test:intl")));
+        }
+    }
+
     // ── re-entrancy and worker realms ──────────────────────────────────────────────────────────
 
     [Theory]

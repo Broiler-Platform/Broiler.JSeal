@@ -1,5 +1,5 @@
 using System.Reflection;
-using System.Text.Json;
+using System.Text.Json.Nodes;
 using Broiler.JSeal;
 #if CONSUMER_VM || CONSUMER_BOTH
 using Broiler.JSeal.Vm;
@@ -13,7 +13,8 @@ using Broiler.JSeal.BroilerJs;
 string[] jsAssemblies = ["Broiler.JSeal.BroilerJs", "Broiler.JavaScript.Runtime", "Broiler.JavaScript.BuiltIns",
     "Broiler.JavaScript.Globals", "Broiler.JavaScript.Modules", "Broiler.JavaScript.Storage"];
 string[] vmAssemblies = ["Broiler.JSeal.Vm", "Broiler.VM.Runtime", "Broiler.VM.Profile.JavaScript",
-    "Broiler.VM.Profile.JavaScript.Compiler"];
+    "Broiler.VM.Profile.JavaScript.Compiler", "Broiler.VM.Profile.JavaScript.Intl", "Broiler.VM.Profile.MachineCode",
+    "Broiler.VM.Ubc", "Broiler.VM.Emitter.Bytecode", "Broiler.VM.Emitter.X86"];
 #if CONSUMER_BOTH
 IJsEngineProvider[] providers = [new BroilerJsEngineProvider(), new VmEngineProvider()];
 string[] requiredAssemblies = ["Broiler.JSeal", .. jsAssemblies, .. vmAssemblies];
@@ -47,6 +48,14 @@ using (var vmRealm = JsEngineRegistry.Find("broiler-vm")!.CreateRealm(JsRealmOpt
 }
 #endif
 
+var result = new JsonObject
+{
+    ["provider"] = string.Join("+", providers.Select(p => p.Name)),
+    ["checks"] = Names(checks),
+};
+
+#if !CONSUMER_AOT
+// Ahead-of-time compiled there are no assemblies left to look at: one executable holds what the program uses.
 var directory = AppContext.BaseDirectory;
 var shipped = Directory.GetFiles(directory, "*.dll").Select(Path.GetFileNameWithoutExtension).ToArray();
 foreach (var name in requiredAssemblies)
@@ -62,20 +71,20 @@ foreach (var assembly in loaded)
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
         throw new InvalidOperationException($"Assembly loaded outside the consumer: {assembly.FullName}");
 checks.Add("package assembly isolation");
-
-Console.WriteLine("J02\t" + JsonSerializer.Serialize(new
+result["checks"] = Names(checks);
+result["requiredAssemblies"] = Names(requiredAssemblies);
+result["shippedAssemblies"] = Names(shipped.Order());
+result["loadedAssemblies"] = new JsonArray([.. loaded.Select(a => new JsonObject
 {
-    provider = string.Join("+", providers.Select(p => p.Name)),
-    checks,
-    requiredAssemblies,
-    shippedAssemblies = shipped.Order(),
-    loadedAssemblies = loaded.Select(a => new
-    {
-        name = a.GetName().Name,
-        version = a.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
-        file = Path.GetFileName(a.Location)
-    })
-}));
+    ["name"] = a.GetName().Name,
+    ["version"] = a.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+    ["file"] = Path.GetFileName(a.Location),
+})]);
+#endif
+
+Console.WriteLine("J02\t" + result.ToJsonString());
+
+static JsonArray Names(IEnumerable<string?> names) => new([.. names.Select(name => (JsonNode?)name)]);
 
 void Exercise(IJsEngineProvider provider)
 {
@@ -85,6 +94,9 @@ void Exercise(IJsEngineProvider provider)
     Require(realm.EvaluateClassicScript("6 * 7", "consumer:number").AsNumber == 42, $"{name}: primitive evaluation");
     // Parentheses keep this an expression, rather than a directive-prologue string.
     Require(realm.EvaluateClassicScript("('Grüße')", "consumer:string").AsString == "Grüße", $"{name}: UTF-8 string");
+
+    Require(realm.EvaluateClassicScript("new Intl.NumberFormat('de-DE').format(1234.5)", "consumer:intl").AsString == "1.234,5",
+        $"{name}: locale data");
 
     // Exercise arguments creation through the packaged provider, without preloading Modules.
     Require(realm.EvaluateClassicScript("(function(x){ return arguments[0]; })(7)",
@@ -99,17 +111,49 @@ void Exercise(IJsEngineProvider provider)
         // VM's function-scope direct eval is a separate V13-V15 roadmap item.
         Require(realm.EvaluateClassicScript("(function(x){ return eval('arguments[0] + x'); })(7)",
             "consumer:eval-arguments").AsNumber == 14, $"{name}: direct eval with arguments");
-        Require((realm.Capabilities & (JsCapabilities.Modules | JsCapabilities.DynamicImport)) == 0,
-            $"{name}: module capabilities require host opt-in");
+        Require((realm.Capabilities & (JsCapabilities.Modules | JsCapabilities.DynamicImport)) == 0
+            && realm is not IJsModules, $"{name}: module capabilities require host opt-in, and no realm has the contract");
     }
 #endif
 
-    // I10: the module contract ships in the contracts package, but no packaged realm implements it
-    // and no provider declares Modules or DynamicImport before I13.
-    Require(typeof(IJsModules).IsInterface && typeof(IJsModuleMap).IsPublic && typeof(JsModuleException).IsPublic
-        && realm is not IJsModules
-        && (provider.Capabilities & (JsCapabilities.Modules | JsCapabilities.DynamicImport)) == 0,
-        $"{name}: module contract types present, no module realm before I13");
+#if CONSUMER_VM || CONSUMER_BOTH
+    if (provider is VmEngineProvider vm)
+    {
+        // What it takes to run machine code comes with the package, and works where the consumer itself
+        // was compiled ahead of time.
+        Require(vm.Execution == VmExecution.MachineCode && VmEngineProvider.CanRunMachineCode, $"{name}: machine code");
+        var summed = realm.EvaluateClassicScript(
+            "var sum = 0; for (let i = 0; i < 1000000; i++) sum = (sum + i * 3) % 1000003; sum", "consumer:loop").AsNumber;
+        using var interpreted = new VmEngineProvider(VmExecution.Interpreted).CreateRealm(JsRealmOptions.Default);
+        Require(summed == interpreted.EvaluateClassicScript(
+            "var sum = 0; for (let i = 0; i < 1000000; i++) sum = (sum + i * 3) % 1000003; sum", "consumer:loop").AsNumber,
+            $"{name}: interpreted, the same answer");
+
+        // I13: a module graph and an import() through the package alone, for a provider that declares them.
+        var host = new MemoryModules
+        {
+            ["mem:/main"] = "import { x } from 'dep'; export const sum = x + 2; export const late = import('late');",
+            ["mem:/dep"] = "export const x = 40;",
+            ["mem:/late"] = "export const value = 'late';",
+        };
+        using var map = ((IJsModules)realm).OpenModuleMap(host, new JsModuleOptions());
+        var loading = map.LoadAsync("main", JsModuleReferrer.Host(null));
+        host.Run(realm);
+        var main = loading.GetAwaiter().GetResult();
+        main.Evaluate();
+        host.Run(realm);
+        Require((realm.Capabilities & (JsCapabilities.Modules | JsCapabilities.DynamicImport))
+                == (JsCapabilities.Modules | JsCapabilities.DynamicImport)
+            && main.Status == JsModuleStatus.Evaluated
+            && realm.GetProperty(main.GetNamespace(), "sum").AsNumber == 42
+            && map.TryGetModule(new JsModuleKey("mem:/late"), out var late)
+            && realm.GetProperty(late.GetNamespace(), "value").AsString == "late", $"{name}: module graph and import()");
+    }
+#endif
+
+    var entered = false;
+    realm.RunTurn(() => entered = realm.IsEntered && realm.EvaluateHostScript("1 + 1", "consumer:turn").AsNumber == 2);
+    Require(entered && !realm.IsEntered, $"{name}: many operations in one turn");
 
     // I18: structured clone through the package alone - same-realm where StructuredClone is
     // declared, a second realm on a second thread where WorkerRealms is, and the contract's explicit
@@ -188,3 +232,28 @@ static void ExpectDisposed(Action action)
     catch (ObjectDisposedException) { return; }
     throw new InvalidOperationException("Disposed realm accepted work.");
 }
+
+#if CONSUMER_VM || CONSUMER_BOTH
+/// <summary>Modules in memory, and the queue a host runs realm tasks from.</summary>
+sealed class MemoryModules : Dictionary<string, string>, IJsModuleHost
+{
+    private readonly Queue<Action> tasks = new();
+
+    public JsModuleResolution Resolve(in JsModuleRequest request) =>
+        JsModuleResolution.Resolved(new JsModuleKey("mem:/" + request.Specifier));
+
+    public ValueTask<JsModuleSource> LoadAsync(JsModuleKey key, CancellationToken cancellationToken) =>
+        new(new JsModuleSource(this[key.Value]));
+
+    public void QueueRealmTask(Action task) => tasks.Enqueue(task);
+
+    public void Run(IJsRealm realm)
+    {
+        do
+        {
+            while (tasks.TryDequeue(out var task)) task();
+        }
+        while (realm.DrainJobs() != 0 || tasks.Count != 0);
+    }
+}
+#endif

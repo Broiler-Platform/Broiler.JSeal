@@ -366,6 +366,38 @@ try {
     }
     # Every resolved identity of every graph is recorded in gate.json; families must agree across all.
     Invoke-Gate 'gate'
+
+    # A browser on Broiler.VM is published with Native AOT, so the VM consumer is published that way as well:
+    # the same program over the same packages, one executable, which must still write and run machine code.
+    # The Broiler packages come from the isolated feed as above, and the compiler from nuget.org.
+    $directory = Join-Path $workspace 'VmAot'
+    New-Item -ItemType Directory -Path $directory | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package-consumer/Consumer.csproj'), (Join-Path $PSScriptRoot 'package-consumer/Program.cs') -Destination $directory
+    foreach ($name in @('Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props')) {
+        [IO.File]::WriteAllText((Join-Path $directory $name), '<Project />')
+    }
+    $escapedFeed = [Security.SecurityElement]::Escape($feed)
+    [IO.File]::WriteAllText((Join-Path $directory 'NuGet.config'), @"
+<configuration>
+  <packageSources><clear /><add key="isolated" value="$escapedFeed" /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources>
+  <disabledPackageSources><clear /></disabledPackageSources>
+  <fallbackPackageFolders><clear /></fallbackPackageFolders>
+  <packageSourceMapping><clear /><packageSource key="isolated"><package pattern="Broiler.*" /></packageSource>
+    <packageSource key="nuget.org"><package pattern="*" /></packageSource></packageSourceMapping>
+</configuration>
+"@)
+    $environment = @{ NUGET_PACKAGES = (Join-Path $directory 'packages'); NUGET_FALLBACK_PACKAGES = ''; DOTNET_CLI_UI_LANGUAGE = 'en-US' }
+    # No build server: the one that .NET SDK 11 builds in outlives the publish with the compiler's task library loaded
+    # from the workspace, and Windows then refuses to delete the workspace.
+    $null = Invoke-Step 'VmAot-publish' dotnet @('publish', 'Consumer.csproj', '-c', 'Release', '--use-current-runtime', '--disable-build-servers', '--nologo', '-o', (Join-Path $directory 'native'),
+        '-p:PublishAot=true', '-p:Provider=Vm', "-p:ConsumerPackageVersion=$($report.packageVersion)", '-p:NuGetAudit=false') $directory $BuildTimeoutSeconds $environment
+    $native = Join-Path $directory "native/Consumer$(if ($IsWindows) { '.exe' })"
+    if (Test-Path -LiteralPath (Join-Path $directory 'native/Consumer.dll')) { throw 'The Native AOT consumer was published with managed assemblies.' }
+    $stdout = Invoke-Step 'VmAot-run' $native @() $directory $RunTimeoutSeconds
+    $records = @($stdout -split '\r?\n' | Where-Object { $_.StartsWith("J02`t") })
+    if ($records.Count -ne 1) { throw 'The Native AOT consumer did not emit exactly one completed record.' }
+    $consumers.Add([ordered]@{ provider = 'VmAot'; observation = ($records[0].Substring(4) | ConvertFrom-Json -AsHashtable)
+        executableBytes = (Get-Item -LiteralPath $native).Length })
     if ($CandidateFeed) {
         # The explicit pin update must later pass both configurations; run them on the candidate now.
         foreach ($configuration in @('Release', 'Release-VM')) {
@@ -373,7 +405,7 @@ try {
         }
     }
     $report.completed = $true
-    Write-Host "J19: $($report.lane) package gate passed (BroilerJs, Vm and Both consumers)."
+    Write-Host "J19: $($report.lane) package gate passed (BroilerJs, Vm and Both consumers, and Vm with Native AOT)."
 }
 catch {
     $report.failure = $_.Exception.Message

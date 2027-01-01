@@ -42,23 +42,29 @@ The .NET SDK and framework remain installed prerequisites. No sibling engine che
 
 ## Checks and failure controls
 
-Each provider must create a realm, evaluate `6 * 7`, return a parenthesized non-ASCII string,
-invoke a native host callback with the correct realm/arguments, and dispose idempotently. Disposed
+Each provider must create a realm, evaluate `6 * 7`, return a parenthesized non-ASCII string, format a
+number for a locale, invoke a native host callback with the correct realm/arguments, and dispose idempotently. Disposed
 realms must reject queued work. The expected assembly floor is explicit in `Program.cs`:
 
 | Consumer | Required assemblies (in addition to `Broiler.JSeal`) |
 |---|---|
 | BroilerJs | `Broiler.JSeal.BroilerJs`, `Broiler.JavaScript.Runtime`, `BuiltIns`, `Globals`, `Modules`, `Storage` |
-| Vm | `Broiler.JSeal.Vm`, `Broiler.VM.Runtime`, `Broiler.VM.Profile.JavaScript`, `Broiler.VM.Profile.JavaScript.Compiler` |
+| Vm | `Broiler.JSeal.Vm`, `Broiler.VM.Runtime`, `Broiler.VM.Ubc`, `Broiler.VM.Profile.JavaScript`, its `.Compiler` and `.Intl`, `Broiler.VM.Profile.MachineCode`, `Broiler.VM.Emitter.Bytecode`, `Broiler.VM.Emitter.X86` |
 
 J03 adds ordinary, zero-argument and strict function `arguments` checks for both providers. The JS
 consumer also evaluates `(function(x){ return eval('arguments[0] + x'); })(7)` and requires 14;
 VM function-scope direct eval remains V13-V15's separate work. These run through the sole provider
 PackageReference, with no engine-specific preload. The JS consumer verifies that installing Modules
 does not enable `Modules` or `DynamicImport` capabilities without the existing host opt-in.
-I10 adds a check for every provider: the module contract types (`IJsModules`, `IJsModuleMap`,
-`JsModuleException`) are public in the packaged contracts, no packaged realm implements
-`IJsModules`, and no provider declares either module flag before I13.
+The VM consumer loads, links and evaluates a module graph with an `import()` in it from an in-memory
+host, through the packaged contracts alone (I13). It must run machine code, and give the same answer
+interpreted. Both providers run several operations in one turn.
+
+**The VM consumer is also published with Native AOT** and run, as a browser on Broiler.VM is. It is the same
+program over the same packages from the same isolated feed; only the ahead-of-time compiler comes from
+nuget.org, and the platform's linker must be installed (`clang` on Linux, the C++ build tools on Windows).
+The output must be one executable with no managed assembly beside it, so the assembly checks do not apply;
+every other check does.
 
 The report records the full shipped and loaded sets, assembly versions/hashes, resolved package
 identities/hashes, source revision/working-tree state, harness input hashes and command outputs.

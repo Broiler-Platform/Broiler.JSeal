@@ -276,7 +276,8 @@ public partial class JsealConformanceTests
         using var realm = NewRealm(engine);
 
         var foreigners = new List<(string From, JsValue Value)> { ("an unknown engine", JsProviderValue.BigInt(new object())) };
-        foreach (var other in JsEngineRegistry.All.Where(provider => provider.Name != engine))
+        // A BigInt is a primitive, so one from the same engine is no stranger, however that engine runs.
+        foreach (var other in JsEngineRegistry.All.Where(provider => IsVm(provider.Name) != IsVm(engine)))
         {
             if (!BigIntSurfaces.TryGetValue(other.Name, out var surface) || !surface.Value)
                 continue;

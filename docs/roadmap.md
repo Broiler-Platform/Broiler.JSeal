@@ -33,6 +33,37 @@ promises and deletions, which meets wave D's exit gate. The captured `Promise` a
 the chunked transfer and the deletion `Proxy` are gone; a `Proxy` remains only for indexed setters
 (I19).
 
+**Update 2026-12-31: the VM provider is ready for a browser to be built on.** Against Broiler.VM
+`0.1.0-preview.6`: Modules and DynamicImport (I13's VM half) and WorkerRealms (I18) are published and their
+test gates gone. A VM realm has Intl and Temporal and none of the profile's shell globals, a host script is
+compiled once per process, and `IJsRealm.RunTurn` lets a host make one entry of many operations. With
+`0.1.0-preview.7`, the pin since: realms run as machine code, also in a Native AOT application, or
+interpreted where a process may run none; every entry into a realm has an allowance of its own, and a host
+is told when one ends the realm (`JsEngineException.RealmEnded`); and a host says which of its contexts a
+guest's job runs in (`JobContexts`). Open in JSeal: Broiler.JS's module gaps with the `ModuleSupport`
+decision, and I19.
+
+Found on the way, and for Broiler.VM to solve before a browser relies on it:
+
+- **`LiveBytes` is not given back while a realm lives.** It counts every buffer, clone carrier, collection
+  entry and promise reaction ever made, dropped ones included, and the profile admits at most 2 GiB. A page
+  that reads a 1920x1080 canvas back once per frame ends its realm after 258 frames. As machine code the
+  dropped buffers also stay in memory, 1.6 GB after 200 frames, until the realm's own collector next runs,
+  and large buffers do not make it run; interpreted, the .NET collector takes them. Strings are not counted
+  at all, so a page that keeps enough of them uses up the machine's memory, and ends the process with it.
+- **A new `import()` root keeps its own copy of every module it shares with others.** A page that loads its
+  parts one by one, all sharing 190 KB of source, holds 9 MB more for each. A program that could name a
+  module the realm has and what it exports, without its text, would end that.
+- **A realm's local time is UTC and its default locale `en-US`**, whatever the user's are; a composition
+  cannot state either (VM JSD-0053 section 7).
+- **Loops inside built-in functions are charged too little.** An entry's ten billion last
+  `Array.prototype.reverse` over a length of 2^53 half an hour.
+
+Found with them and repaired there, in `0.1.0-preview.7` as well: a page could end the process, by recursion
+inside the engine or through a host function; splitting a text was charged for its square; source for `eval`
+and `Function` could nest only 64 deep; and a script went on for a while after a host function had swallowed
+the end of its allowance.
+
 **Where the prepared adoption is.** Several statuses below name a patch file, such as
 `jseal-vm-next3-over-normal.patch`. Those are not in this repository and are not meant to be: they
 hold the code that only compiles against Broiler.VM host APIs no package carries yet, kept outside

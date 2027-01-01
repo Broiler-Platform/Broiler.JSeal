@@ -108,6 +108,8 @@ internal sealed class BroilerJsModuleMap : IJsModuleMap
     /// </summary>
     public void Dispose()
     {
+        _realm.ThrowIfInModuleHost();
+
         if (_disposed)
             return;
 

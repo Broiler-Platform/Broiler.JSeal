@@ -33,15 +33,38 @@ namespace Broiler.JSeal.Vm;
 /// </remarks>
 internal sealed class VmSourceProvider : IVmArtifactProvider
 {
+    /// <summary>What this provider presents its answers as.</summary>
+    private static readonly VmArtifactDescriptor Answered = VmForm.Artifact("broiler-jseal-vm://source-provider");
+
+    /// <summary>
+    /// How deeply source may nest: as deeply as the compiler can take, which is eight times what it takes
+    /// unasked. Twenty functions in each other or sixty branches of an <c>else if</c> were too many before,
+    /// and tools that make script make more.
+    /// </summary>
+    /// <remarks>The compiler works on a stack of its own that is made for it.</remarks>
+    private const int NestingDepth = SliceParseOptions.MaximumSupportedNestingDepth;
+
+    /// <summary>How a module is parsed.</summary>
+    internal static readonly SliceParseOptions Module = SliceParseOptions.Module with { MaximumNestingDepth = NestingDepth };
+
     private readonly bool _allowGuestEval;
-    private bool _awaitingRequested;
+    private readonly VmScriptCache _scripts;
+    private VmRealm.SourceKind? _awaited;
     private SliceSourceDiagnostic? _requestedFailure;
     private ModulePermit? _pendingModule;
 
-    internal VmSourceProvider(bool allowGuestEval)
+    /// <param name="form">The form the realm's programs are in.</param>
+    /// <param name="allowGuestEval">Whether a guest's own requests are answered.</param>
+    /// <param name="scripts">What host script compiles to, shared with the other realms.</param>
+    internal VmSourceProvider(VmForm form, bool allowGuestEval, VmScriptCache scripts)
     {
+        Form = form;
         _allowGuestEval = allowGuestEval;
+        _scripts = scripts;
     }
+
+    /// <summary>The form the realm's programs are in, which the module map puts its graphs into as well.</summary>
+    internal VmForm Form { get; }
 
     /// <inheritdoc />
     public VmCapabilityId CapabilityId => JavaScriptProfile.SourceProviderCapability.CapabilityId;
@@ -49,8 +72,11 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
     /// <inheritdoc />
     public int Version => JavaScriptProfile.SourceProviderCapability.Version;
 
-    /// <summary>Records the diagnostic of the compilation the host API is about to request.</summary>
-    internal RequestScope EnterRequest() => new(this);
+    /// <summary>
+    /// Records the diagnostic of the compilation the host API is about to request, for source of
+    /// <paramref name="kind"/>.
+    /// </summary>
+    internal RequestScope EnterRequest(VmRealm.SourceKind kind) => new(this, kind);
 
     /// <summary>
     /// The first diagnostic of the compilation the innermost open scope requested, when it failed.
@@ -64,8 +90,8 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
             return VmArtifactProviderAnswer.NotFound(VmReason.ProviderArtifactNotFound);
 
         // Consume before decoding or compiling, including requests whose compilation fails.
-        var requested = _awaitingRequested;
-        _awaitingRequested = false;
+        var requested = _awaited;
+        _awaited = null;
         var module = _pendingModule;
         _pendingModule = null;
 
@@ -73,11 +99,15 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
 
         if (JsFormat.TryReadModuleRequest(payload, out var referrer, out var specifier))
         {
-            return module is not null &&
-                string.Equals(module.Referrer, referrer, StringComparison.Ordinal) &&
-                string.Equals(module.Specifier, specifier, StringComparison.Ordinal)
-                    ? Provided(module.Artifact)
-                    : VmArtifactProviderAnswer.NotFound(VmReason.ProviderArtifactNotFound);
+            if (module is null ||
+                !string.Equals(module.Referrer, referrer, StringComparison.Ordinal) ||
+                !string.Equals(module.Specifier, specifier, StringComparison.Ordinal))
+            {
+                return VmArtifactProviderAnswer.NotFound(VmReason.ProviderArtifactNotFound);
+            }
+
+            ModuleBytes += module.Artifact.Length;
+            return Provided(module.Artifact);
         }
 
         var embedder = payload.Length != 0 && payload[0] == JsFormat.ScriptRequestMark;
@@ -85,8 +115,17 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
         if (!embedder && !_allowGuestEval)
             return VmArtifactProviderAnswer.Refused(VmReason.ProviderRefused);
 
+        // Host script alone is kept between realms; the request says that the embedder asked, and only
+        // the scope says which of its two kinds of script it asked for.
+        VmScriptCache.Key? shared = embedder && requested == VmRealm.SourceKind.Host ? VmScriptCache.KeyOf(payload) : null;
+
+        if (shared is { } known && _scripts.Find(known) is { } kept)
+            return Provided(kept);
+
         if (!JsCompiler.TryReadProgramRequest(payload, out var script))
             return VmArtifactProviderAnswer.Refused(VmReason.MalformedEncoding);
+
+        script = script with { Options = script.Options with { MaximumNestingDepth = NestingDepth } };
 
         // A dynamic import() in a host or classic script is resolved against the script's label.
         if (embedder)
@@ -96,27 +135,24 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
 
         if (!compiled.Succeeded || compiled.Artifact is null)
         {
-            if (requested && compiled.Diagnostics.Count > 0)
+            if (requested is not null && compiled.Diagnostics.Count > 0)
                 _requestedFailure = compiled.Diagnostics[0];
 
             return VmArtifactProviderAnswer.Refused(VmReason.SemanticValidationFailed);
         }
 
-        return Provided(compiled.Artifact);
+        if (!Form.TryPut(compiled.Artifact, out var program, out _))
+            return VmArtifactProviderAnswer.Refused(VmReason.SemanticValidationFailed);
+
+        if (shared is { } key)
+            _scripts.Keep(key, program);
+
+        return Provided(program);
     }
 
-    /// <summary>An answer carrying <paramref name="artifact"/> under this provider's identity.</summary>
-    private static VmArtifactProviderAnswer Provided(byte[] artifact)
-    {
-        var descriptor = new VmArtifactDescriptor(
-            JavaScriptProfile.Id,
-            JsFormat.FormatVersion,
-            JavaScriptProfile.WideManifest,
-            default,
-            VmCallerIdentity.FromCanonicalIdentity("broiler-jseal-vm://source-provider"));
-
-        return VmArtifactProviderAnswer.Provided(in descriptor, artifact);
-    }
+    /// <summary>An answer carrying <paramref name="program"/> under this provider's identity.</summary>
+    private static VmArtifactProviderAnswer Provided(byte[] program) =>
+        VmArtifactProviderAnswer.Provided(in Answered, program);
 
     /// <summary>
     /// The referrer a host or classic script's <c>import()</c> carries: its label behind a prefix
@@ -145,6 +181,9 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
     }
 
     private const string ScriptReferrerPrefix = "\u0001script:";
+
+    /// <summary>How much this realm was given for its modules. It keeps every program it is given.</summary>
+    internal long ModuleBytes { get; private set; }
 
     /// <summary>The module map whose resolutions the composition's resolver confirms, when one is open.</summary>
     internal VmModuleMap? Modules { get; set; }
@@ -195,22 +234,22 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
     internal readonly struct RequestScope : IDisposable
     {
         private readonly VmSourceProvider _provider;
-        private readonly bool _previousAwaiting;
+        private readonly VmRealm.SourceKind? _previouslyAwaited;
         private readonly SliceSourceDiagnostic? _previousFailure;
 
-        internal RequestScope(VmSourceProvider provider)
+        internal RequestScope(VmSourceProvider provider, VmRealm.SourceKind kind)
         {
             _provider = provider;
-            _previousAwaiting = provider._awaitingRequested;
+            _previouslyAwaited = provider._awaited;
             _previousFailure = provider._requestedFailure;
-            provider._awaitingRequested = true;
+            provider._awaited = kind;
             provider._requestedFailure = null;
         }
 
         /// <inheritdoc />
         public void Dispose()
         {
-            _provider._awaitingRequested = _previousAwaiting;
+            _provider._awaited = _previouslyAwaited;
             _provider._requestedFailure = _previousFailure;
         }
     }

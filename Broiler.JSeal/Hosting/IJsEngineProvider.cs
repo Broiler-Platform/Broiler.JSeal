@@ -32,6 +32,10 @@ public interface IJsEngineProvider
     JsCapabilities Capabilities { get; }
 
     /// <summary>Builds a realm.</summary>
+    /// <exception cref="JsCapabilityUnavailableException">
+    /// The options ask for something the engine cannot do that a host must not be left to assume, which is
+    /// <see cref="JsRealmOptions.JobContexts"/>.
+    /// </exception>
     IJsRealm CreateRealm(JsRealmOptions options);
 }
 
@@ -67,6 +71,13 @@ public sealed class JsRealmOptions
     /// caching, origin checks or evaluation permission, and it is not validated as a URL.
     /// </remarks>
     public string? DocumentUrl { get; init; }
+
+    /// <summary>
+    /// Who says which context each of the guest's jobs runs in, for a realm that speaks for more than one
+    /// party; <see langword="null"/>, the default, for a realm that speaks for one. It needs
+    /// <see cref="JsCapabilities.JobContexts"/>: a provider without it refuses to build or adopt the realm.
+    /// </summary>
+    public IJsJobContexts? JobContexts { get; init; }
 
     /// <summary>The source identity used when neither a label nor a document URL is supplied.</summary>
     public const string AnonymousSourceLabel = "anonymous";

@@ -6,41 +6,38 @@ namespace Broiler.JSeal.Tests;
 
 /// <summary>
 /// The module contract (I09, <c>docs/jseal.modules.md</c>) as provider-neutral cases, written against
-/// <see cref="IJsModules"/> alone so that I11 runs them unchanged against the VM provider.
+/// <see cref="IJsModules"/> alone, and the witnesses of the two flags a provider declares for it.
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Rows come from the internal gate, not from a capability.</b> No provider declares
-/// <see cref="JsCapabilities.Modules"/> before I13, so these theories cannot take their rows from
-/// <c>EnginesDeclaring</c>. <see cref="ModuleContractProviders"/> builds a provider instance with its
-/// internal module option set, which is the only way to reach the contract until then. I13 replaces
-/// it with <c>EnginesDeclaring(JsCapabilities.Modules)</c> plus <c>AssertHas</c>.
+/// <b>A provider that declares <see cref="JsCapabilities.Modules"/> passes every case</b>, asked through its
+/// registered instance as any host asks it. One that does not may still have an adapter, reached through
+/// an internal gate (<see cref="ModuleContractGates"/>), whose cases run here too.
 /// </para>
 /// <para>
 /// <b>Every (engine, case) pair is in exactly one of two theories.</b>
 /// <see cref="AModuleContractCaseHoldsThroughJsealAlone"/> runs the case and must pass.
-/// <see cref="AModuleContractGapIsRecordedAndIsNotAPass"/> covers an engine with no adapter yet, and a
-/// case the adapter cannot meet on its pinned engine: it runs the same case and requires it to FAIL,
-/// either by the adapter's explicit refusal or, where no refusal is possible, by the contract's own
-/// assertion catching the engine's wrong answer. A gap that starts passing fails that theory, so a
-/// fixed engine cannot keep a stale gap entry.
+/// <see cref="AModuleContractGapIsRecordedAndIsNotAPass"/> covers a case a gated adapter cannot meet on
+/// its pinned engine: it runs the same case and requires it to FAIL, either by the adapter's explicit
+/// refusal or, where no refusal is possible, by the contract's own assertion catching the engine's wrong
+/// answer. A gap that starts passing fails that theory, so a fixed engine cannot keep a stale gap entry.
 /// </para>
 /// </remarks>
 public partial class JsealConformanceTests
 {
-    /// <summary>A provider instance with the module contract enabled, per engine that has an adapter.</summary>
-    private static readonly IReadOnlyDictionary<string, Func<IJsEngineProvider>> ModuleContractProviders =
+    /// <summary>
+    /// How the tests reach the adapter of an engine whose provider does not declare Modules: an instance with
+    /// its internal module option set.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, Func<IJsEngineProvider>> ModuleContractGates =
         new Dictionary<string, Func<IJsEngineProvider>>
         {
             ["broiler-js"] = static () => new BroilerJsEngineProvider { EnableModuleContract = true },
-#if BROILER_VM_JS
-            ["broiler-vm"] = static () => new Broiler.JSeal.Vm.VmEngineProvider { EnableModuleContract = true },
-#endif
         };
 
-    /// <summary>Registered engines without a module adapter, and why. A recorded gap, not an exemption.</summary>
-    private static readonly IReadOnlyDictionary<string, string> ModuleContractEngineGaps =
-        new Dictionary<string, string>();
+    /// <summary>The provider an engine's module cases run against.</summary>
+    private static IJsEngineProvider ModuleContractProvider(string engine) =>
+        ModuleContractGates.TryGetValue(engine, out var gated) ? gated() : Provider(engine);
 
     /// <summary>
     /// A case an engine's adapter cannot meet, why, and what the failure looks like: the exception an
@@ -78,6 +75,10 @@ public partial class JsealConformanceTests
             [("broiler-js", nameof(DynamicImportIsNotGuestEvaluation))] = new(ImportCallRefused, typeof(JsModuleException)),
             [("broiler-js", nameof(DisposingTheRealmAbandonsADeferredImport))] = new(ImportCallRefused, typeof(JsModuleException)),
             [("broiler-js", nameof(DisposingTheMapRejectsADeferredImport))] = new(ImportCallRefused, typeof(JsModuleException)),
+            [("broiler-js", nameof(AGuestImportMeetsThatRefusalAsATypeError))] = new(ImportCallRefused, typeof(JsModuleException)),
+            [("broiler-js", nameof(DisposingTheMapRejectsAnImportWhoseFailureWasNotDeliveredYet))] = new(ImportCallRefused, typeof(JsModuleException)),
+            [("broiler-js", nameof(AnImportThatIsLinkedOutlivesTheMap))] = new(ImportCallRefused, typeof(JsModuleException)),
+            [("broiler-js", nameof(AnImportIsResolvedOnceForEveryLaterOneLikeIt))] = new(ImportCallRefused, typeof(JsModuleException)),
             [("broiler-js", nameof(AnImporterRunsAfterItsDependencysTopLevelAwait))] = new(
                 "Broiler.JS 0.1.0-preview.3 starts a host-requested evaluation one job after the request (its ImportAsync " +
                 "awaits a job before it links), so a dependency is still Linked when Evaluate returns; the engine exposes no " +
@@ -102,9 +103,11 @@ public partial class JsealConformanceTests
             [nameof(AnEvaluationErrorStopsTheWalkBeforeALaterSibling)] = AnEvaluationErrorStopsTheWalkBeforeALaterSibling,
             [nameof(AThrowInACycleLeavesAnUnreachedDependencyLinked)] = AThrowInACycleLeavesAnUnreachedDependencyLinked,
             [nameof(ACycleMemberTakesTheErrorItsCycleRootRejectsWith)] = ACycleMemberTakesTheErrorItsCycleRootRejectsWith,
+            [nameof(ACycleMemberThatNeverRanTakesTheErrorOfItsRootToo)] = ACycleMemberThatNeverRanTakesTheErrorOfItsRootToo,
+            [nameof(ACycleMemberThatFailsLaterTakesTheErrorOfItsRootToo)] = ACycleMemberThatFailsLaterTakesTheErrorOfItsRootToo,
             [nameof(GuestErrorsUseTheSharedExceptionBoundary)] = GuestErrorsUseTheSharedExceptionBoundary,
             [nameof(EverySpecifierReachesTheHostsResolve)] = EverySpecifierReachesTheHostsResolve,
-            [nameof(AModuleRealmHasTheSameGlobalNamesAsAClassicRealm)] = AModuleRealmHasTheSameGlobalNamesAsAClassicRealm,
+            [nameof(AnOpenMapAddsNoGlobalNames)] = AnOpenMapAddsNoGlobalNames,
             [nameof(ModulesLoadWithoutGuestEvalWhichStillGovernsEval)] = ModulesLoadWithoutGuestEvalWhichStillGovernsEval,
             [nameof(ARealmOpensAtMostOneMap)] = ARealmOpensAtMostOneMap,
             [nameof(ACompletedHostLoadIsStillAppliedInARealmTask)] = ACompletedHostLoadIsStillAppliedInARealmTask,
@@ -141,49 +144,94 @@ public partial class JsealConformanceTests
             [nameof(DynamicImportFollowsTheMapsOptions)] = DynamicImportFollowsTheMapsOptions,
             [nameof(DisposingTheRealmAbandonsADeferredImport)] = DisposingTheRealmAbandonsADeferredImport,
             [nameof(DisposingTheMapRejectsADeferredImport)] = DisposingTheMapRejectsADeferredImport,
+            [nameof(TheHostIsRefusedTheRealmWhileItResolvesOrLoads)] = TheHostIsRefusedTheRealmWhileItResolvesOrLoads,
+            [nameof(AGuestImportMeetsThatRefusalAsATypeError)] = AGuestImportMeetsThatRefusalAsATypeError,
+            [nameof(AnEvaluatedModuleStaysEvaluatedWhenItsPromiseIsAskedForLater)] = AnEvaluatedModuleStaysEvaluatedWhenItsPromiseIsAskedForLater,
+            [nameof(AModuleThatFinishedSaysSoWhileItsImporterWaits)] = AModuleThatFinishedSaysSoWhileItsImporterWaits,
+            [nameof(ALoadIsResolvedOnceForEveryLaterOneLikeIt)] = ALoadIsResolvedOnceForEveryLaterOneLikeIt,
+            [nameof(AnImportIsResolvedOnceForEveryLaterOneLikeIt)] = AnImportIsResolvedOnceForEveryLaterOneLikeIt,
+            [nameof(DisposingTheMapRejectsAnEvaluationThatHasNotSettled)] = DisposingTheMapRejectsAnEvaluationThatHasNotSettled,
+            [nameof(AModuleThatHasTheMapDisposedIsStillAnsweredFor)] = AModuleThatHasTheMapDisposedIsStillAnsweredFor,
+            [nameof(AnImportThatIsLinkedOutlivesTheMap)] = AnImportThatIsLinkedOutlivesTheMap,
+            [nameof(DisposingTheMapRejectsAnImportWhoseFailureWasNotDeliveredYet)] = DisposingTheMapRejectsAnImportWhoseFailureWasNotDeliveredYet,
+            [nameof(AfterDisposalAModuleAnswersOnlyItsKeyAndLabel)] = AfterDisposalAModuleAnswersOnlyItsKeyAndLabel,
         };
 
     /// <summary>(engine, case) rows an engine's adapter must pass.</summary>
     public static IEnumerable<object[]> ModuleContractRows =>
         from provider in JsEngineRegistry.All
-        where ModuleContractProviders.ContainsKey(provider.Name)
         from contractCase in ModuleContractCases.Keys
         where !ModuleCaseGaps.ContainsKey((provider.Name, contractCase))
         select new object[] { provider.Name, contractCase };
 
-    /// <summary>(engine, case) rows that are recorded gaps: no adapter yet, or a case its engine cannot meet.</summary>
+    /// <summary>(engine, case) rows that are recorded gaps: a case the adapter cannot meet on its engine.</summary>
     public static IEnumerable<object[]> ModuleContractGapRows =>
         from provider in JsEngineRegistry.All
         from contractCase in ModuleContractCases.Keys
-        where !ModuleContractProviders.ContainsKey(provider.Name) || ModuleCaseGaps.ContainsKey((provider.Name, contractCase))
+        where ModuleCaseGaps.ContainsKey((provider.Name, contractCase))
         select new object[] { provider.Name, contractCase };
+
+    /// <summary>The witness of <see cref="JsCapabilities.Modules"/>.</summary>
+    /// <remarks>
+    /// It and the next have no rows in a build that registers Broiler.JS alone, and are reported as skipped
+    /// there: nothing in such a build witnesses the module flags, and nothing declares them.
+    /// </remarks>
+    [Theory(SkipTestWithoutData = true)]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.Modules)]
+    public async Task AModuleGraphIsLoadedLinkedAndEvaluatedThroughTheRealmsMap(string engine)
+    {
+        var (realm, map, host) = OpenModules(Provider(engine), new MemoryModuleHost()
+            .With("dep", "export let x = 1; export function bump() { x++; }")
+            .With("main", "import { x, bump } from './dep'; bump(); export const seen = x;"));
+        using var owned = realm;
+        AssertHas(realm, JsCapabilities.Modules);
+
+        var main = await LoadRoot(realm, map, host, "./main");
+        Assert.Equal(JsModuleStatus.Linked, main.Status);
+        Assert.Equal("fulfilled", Settlement(realm, host, main.Evaluate()).State);
+        Assert.Equal(JsModuleStatus.Evaluated, main.Status);
+        Assert.Equal(2d, Export(realm, main, "seen").AsNumber);
+        Assert.Equal(2d, Export(realm, Module(map, "dep"), "x").AsNumber);
+    }
+
+    /// <summary>The witness of <see cref="JsCapabilities.DynamicImport"/>.</summary>
+    [Theory(SkipTestWithoutData = true)]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.DynamicImport)]
+    public async Task AGuestImportIsAnsweredByTheRealmsMap(string engine)
+    {
+        var (realm, map, host) = OpenModules(Provider(engine), new MemoryModuleHost()
+            .With("late", "export const value = 7;")
+            .With("main", "export const importing = import('./late');"));
+        using var owned = realm;
+        AssertHas(realm, JsCapabilities.DynamicImport | JsCapabilities.Modules);
+
+        var main = await LoadRoot(realm, map, host, "./main");
+        Assert.Equal("fulfilled", Settlement(realm, host, main.Evaluate()).State);
+        var (state, ns) = Settlement(realm, host, Export(realm, main, "importing"));
+        Assert.Equal("fulfilled", state);
+        Assert.Equal(Module(map, "late").GetNamespace(), ns);
+        Assert.Equal(7d, realm.GetProperty(ns, "value").AsNumber);
+        Assert.Contains(host.Resolved, request => request.Kind == JsModuleRequestKind.Dynamic && request.Specifier == "./late");
+    }
 
     [Theory]
     [MemberData(nameof(ModuleContractRows))]
     public Task AModuleContractCaseHoldsThroughJsealAlone(string engine, string contractCase) =>
-        ModuleContractCases[contractCase](ModuleContractProviders[engine]());
+        ModuleContractCases[contractCase](ModuleContractProvider(engine));
 
     [Theory]
     [MemberData(nameof(ModuleContractGapRows))]
     public async Task AModuleContractGapIsRecordedAndIsNotAPass(string engine, string contractCase)
     {
-        // Whatever the gap, the registered provider claims neither flag and its realms are not IJsModules.
-        using (var registered = Provider(engine).CreateRealm(JsRealmOptions.Default))
-        {
-            Assert.False(Provider(engine).Capabilities.HasFlag(JsCapabilities.Modules), $"'{engine}' declares Modules before I13");
-            Assert.False(Provider(engine).Capabilities.HasFlag(JsCapabilities.DynamicImport), $"'{engine}' declares DynamicImport before I13");
-            Assert.False(registered is IJsModules, $"a realm from the registered '{engine}' provider implements IJsModules");
-        }
-
-        if (!ModuleContractProviders.TryGetValue(engine, out var gated))
-        {
-            Assert.True(ModuleContractEngineGaps.ContainsKey(engine), $"'{engine}' has no module adapter and no recorded gap");
-            return;
-        }
-
+        // With a gap, neither the registered provider nor the gated one claims the contract.
         var gap = ModuleCaseGaps[(engine, contractCase)];
-        var provider = gated();
-        Assert.False(provider.Capabilities.HasFlag(JsCapabilities.Modules), $"'{engine}' reports Modules while a contract case is a gap");
+        var provider = ModuleContractProvider(engine);
+        foreach (var claimant in new[] { Provider(engine), provider })
+        {
+            Assert.True(
+                (claimant.Capabilities & (JsCapabilities.Modules | JsCapabilities.DynamicImport)) == JsCapabilities.None,
+                $"'{engine}' declares {claimant.Capabilities} while a case of the module contract is a gap");
+        }
 
         Exception? failure = null;
         try
@@ -214,22 +262,25 @@ public partial class JsealConformanceTests
         }
     }
 
-    /// <summary>Every case is a gap or a pass for each engine, and every gap names a real case and engine.</summary>
+    /// <summary>
+    /// Every case is a gap or a pass for each engine, every gap names a real case of a gated adapter, and an
+    /// engine reached through a gate does not declare the contract.
+    /// </summary>
     [Fact]
     public void EveryModuleContractGapNamesACaseAndAReason()
     {
         foreach (var ((engine, contractCase), gap) in ModuleCaseGaps)
         {
             Assert.True(ModuleContractCases.ContainsKey(contractCase), $"gap for unknown case '{contractCase}'");
-            Assert.True(ModuleContractProviders.ContainsKey(engine), $"case gap for '{engine}', which has no adapter at all");
+            Assert.True(ModuleContractGates.ContainsKey(engine), $"case gap for '{engine}', whose provider declares the contract");
             Assert.False(string.IsNullOrWhiteSpace(gap.Reason));
         }
 
         foreach (var provider in JsEngineRegistry.All)
         {
             Assert.True(
-                ModuleContractProviders.ContainsKey(provider.Name) ^ ModuleContractEngineGaps.ContainsKey(provider.Name),
-                $"'{provider.Name}' must have a module adapter or a recorded engine gap, not both or neither.");
+                ModuleContractGates.ContainsKey(provider.Name) ^ provider.Capabilities.HasFlag(JsCapabilities.Modules),
+                $"'{provider.Name}' must declare Modules or have its adapter reached through a gate, not both or neither.");
         }
 
         var rows = ModuleContractRows.Select(row => ((string)row[0], (string)row[1])).ToHashSet();
@@ -252,6 +303,7 @@ public partial class JsealConformanceTests
         public Dictionary<string, string> Labels { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, TaskCompletionSource<JsModuleSource>> Deferred { get; } = new(StringComparer.Ordinal);
         public Func<JsModuleRequest, JsModuleResolution?>? ResolveFirst { get; set; }
+        public Action<JsModuleKey>? LoadFirst { get; set; }
         public List<JsModuleRequest> Resolved { get; } = [];
         public List<string> Loaded { get; } = [];
         public List<CancellationToken> LoadTokens { get; } = [];
@@ -279,6 +331,7 @@ public partial class JsealConformanceTests
         {
             Loaded.Add(key.Value);
             LoadTokens.Add(cancellationToken);
+            LoadFirst?.Invoke(key);
 
             if (Deferred.TryGetValue(key.Value, out var deferred))
                 return new ValueTask<JsModuleSource>(deferred.Task);
@@ -665,16 +718,16 @@ public partial class JsealConformanceTests
         Assert.Equal("the host module", Export(realm, hostModule!, "default").AsString);
     }
 
-    private static Task AModuleRealmHasTheSameGlobalNamesAsAClassicRealm(IJsEngineProvider provider)
+    private static Task AnOpenMapAddsNoGlobalNames(IJsEngineProvider provider)
     {
-        using var moduleRealm = provider.CreateRealm(JsRealmOptions.Default);
-        using var classicRealm = Provider(provider.Name).CreateRealm(JsRealmOptions.Default);
-        Assert.IsAssignableFrom<IJsModules>(moduleRealm);
-        Assert.False(classicRealm is IJsModules);
+        using var without = Provider(provider.Name).CreateRealm(JsRealmOptions.Default);
+        var (realm, map, _) = OpenModules(provider, new MemoryModuleHost());
+        using var owned = realm;
 
         Assert.Equal(
-            classicRealm.OwnPropertyNames(classicRealm.Global).Order(StringComparer.Ordinal),
-            moduleRealm.OwnPropertyNames(moduleRealm.Global).Order(StringComparer.Ordinal));
+            without.OwnPropertyNames(without.Global).Order(StringComparer.Ordinal),
+            realm.OwnPropertyNames(realm.Global).Order(StringComparer.Ordinal));
+        map.Dispose();
         return Task.CompletedTask;
     }
 

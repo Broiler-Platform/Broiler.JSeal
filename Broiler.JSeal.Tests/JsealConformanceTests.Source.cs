@@ -24,6 +24,52 @@ public partial class JsealConformanceTests
         Assert.True(realm.EvaluateHostScript("({ a: 1 })", "test:host-object").IsObject);
     }
 
+    /// <summary>
+    /// Script made by tools nests far deeper than script made by hand: a long <c>else if</c> is nested once per
+    /// branch, and a bundle wraps functions in functions.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.GuestEval | JsCapabilities.HostScriptSource)]
+    public async Task ScriptMayNestAsDeeplyAsToolsMakeIt(string engine)
+    {
+        static string Nested(string open, string inner, string close, int depth) =>
+            string.Concat(Enumerable.Repeat(open, depth)) + inner + string.Concat(Enumerable.Repeat(close, depth));
+
+        using var realm = NewRealm(engine);
+
+        foreach (var (name, source) in new[]
+        {
+            ("functions", Nested("(function () { return ", "1", "; })()", 150)),
+            ("else if", "(function (x) { " + string.Concat(Enumerable.Range(2, 80).Select(n => $"if (x == {n}) return 0; else ")) + "return 1; })(1)"),
+            ("blocks", "(function () { " + Nested("if (true) { ", "return 1;", " }", 240) + " })()"),
+            ("arrays", Nested("[", "1", "]", 450) + ".length"),
+        })
+        {
+            realm.SetProperty(realm.Global, "source", JsValue.String(source));
+
+            foreach (var (way, value) in new[]
+            {
+                ("host", realm.EvaluateHostScript(source, "test:nested")),
+                ("classic", realm.EvaluateClassicScript(source, "test:nested")),
+                ("eval", realm.EvaluateClassicScript("(0, eval)(source)", "test:nested")),
+                ("direct eval", realm.EvaluateClassicScript("(function () { return eval(source); })()", "test:nested")),
+                ("Function", realm.EvaluateClassicScript("new Function('return ' + source)()", "test:nested")),
+            })
+            {
+                Assert.Equal((name, way, 1d), (name, way, value.AsNumber));
+            }
+        }
+
+        if (!realm.Capabilities.HasFlag(JsCapabilities.Modules))
+            return;
+
+        var host = new MemoryModuleHost().With("deep", "export const x = " + Nested("(function () { return ", "1", "; })()", 150) + ";");
+        var map = Assert.IsAssignableFrom<IJsModules>(realm).OpenModuleMap(host, new JsModuleOptions());
+        var deep = await LoadRoot(realm, map, host, "./deep");
+        Assert.Equal("fulfilled", Settlement(realm, host, deep.Evaluate()).State);
+        Assert.Equal(1d, Export(realm, deep, "x").AsNumber);
+    }
+
     [Theory]
     [MemberData(nameof(EnginesDeclaring), JsCapabilities.GuestEval | JsCapabilities.HostScriptSource)]
     public void ARealmBuiltWithoutGuestEvalRefusesDynamicSourceAndStillRunsHostScript(string engine)

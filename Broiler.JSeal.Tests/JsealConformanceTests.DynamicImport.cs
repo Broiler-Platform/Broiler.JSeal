@@ -67,6 +67,7 @@ public partial class JsealConformanceTests
         Assert.Equal("fulfilled", state);
         Assert.True(map.TryGetModule(new JsModuleKey("mem:/late"), out var late));
         Assert.Equal(late!.GetNamespace(), ns);
+        Assert.Equal("fulfilled", Settlement(realm, host, late.Evaluate()).State);
         Assert.Equal(7d, realm.GetProperty(ns, "seen").AsNumber);
         Assert.Equal(JsModuleStatus.Evaluated, late.Status);
 
@@ -169,6 +170,9 @@ public partial class JsealConformanceTests
         Assert.Equal(JsModuleStatus.Errored, Module(map, "a").Status);
         Assert.Equal(JsModuleStatus.Linked, Module(map, "b").Status);
 
+        // The import evaluated the module, and its own promise says what the import did.
+        Assert.Equal(("rejected", reason), Settlement(realm, host, Module(map, "pair").Evaluate()));
+
         // The untouched sibling runs when it is imported itself.
         Assert.Equal("fulfilled", Settlement(realm, host, Load(realm, main, "./b")).State);
         Assert.Equal(1d, realm.GetProperty(realm.Global, "bRuns").AsNumber);
@@ -181,7 +185,8 @@ public partial class JsealConformanceTests
         // whose code is on the stack below them.
         var (realm, map, host) = OpenModules(provider, new MemoryModuleHost()
             .With("dep", "export const unused = 0;")
-            .With("late", "export const value = 'late';")
+            .With("viaEval", "export const value = 'late';")
+            .With("viaFunction", "export const value = 'later';")
             .With("main", LoaderModule +
                 " export function viaEval(name) { return (0, eval)('import(' + JSON.stringify(name) + ')'); }" +
                 " export function viaFunction(name) { return Function('name', 'return import(name)')(name); }"));
@@ -192,12 +197,12 @@ public partial class JsealConformanceTests
 
         foreach (var route in new[] { "viaEval", "viaFunction" })
         {
-            host.Resolved.Clear();
-            var (state, ns) = Settlement(realm, host, realm.Invoke(Export(realm, main, route), JsValue.Undefined, [JsValue.String("./late")]));
+            var (state, ns) = Settlement(realm, host, realm.Invoke(Export(realm, main, route), JsValue.Undefined, [JsValue.String("./" + route)]));
             Assert.Equal((route, "fulfilled"), (route, state));
-            Assert.Equal(Module(map, "late").GetNamespace(), ns);
+            Assert.Equal(Module(map, route).GetNamespace(), ns);
             Assert.Contains(host.Resolved, request =>
                 request.Kind == JsModuleRequestKind.Dynamic &&
+                request.Specifier == "./" + route &&
                 request.Referrer == JsModuleReferrer.Module(new JsModuleKey("mem:/main")));
         }
     }
@@ -324,6 +329,7 @@ public partial class JsealConformanceTests
         var main = await LoadRoot(realm, map, host, "./main");
         Assert.Equal("fulfilled", Settlement(realm, host, main.Evaluate()).State);
 
+        var load = Export(realm, main, "load");
         var importing = Load(realm, main, "./slow");
         RunUntilIdle(realm, host);
 
@@ -333,9 +339,13 @@ public partial class JsealConformanceTests
         Assert.Equal("rejected", state);
         Assert.Equal("TypeError", ErrorName(realm, reason));
 
-        // The realm lives on, and a late completion does nothing.
+        // The realm lives on, and a late completion does nothing. A later import() rejects the same way,
+        // unless the calling module imports the specifier statically: the language answers that one.
         never.SetResult(new JsModuleSource("export const late = 1;"));
         RunUntilIdle(realm, host);
+        (state, reason) = Settlement(realm, host, realm.Invoke(load, JsValue.Undefined, [JsValue.String("./other")]));
+        Assert.Equal("rejected", state);
+        Assert.Equal("TypeError", ErrorName(realm, reason));
         Assert.Equal(2d, realm.EvaluateHostScript("1 + 1", "test:after-map-disposal").AsNumber);
     }
 }

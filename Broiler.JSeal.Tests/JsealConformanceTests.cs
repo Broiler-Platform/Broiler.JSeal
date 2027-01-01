@@ -33,6 +33,9 @@ public partial class JsealConformanceTests
     public static IEnumerable<object[]> Engines =>
         JsEngineRegistry.All.Select(provider => new object[] { provider.Name });
 
+    /// <summary>Whether an engine is Broiler.VM, however it runs its programs.</summary>
+    private static bool IsVm(string engine) => engine.StartsWith("broiler-vm", StringComparison.Ordinal);
+
     private static IJsEngineProvider Provider(string engine)
     {
         var provider = JsEngineRegistry.Find(engine);
@@ -283,6 +286,7 @@ public partial class JsealConformanceTests
         ["broiler-js"] = new(Value: true, TypedArrays: true, DataViewAccessors: true),
         // The VM profile has BigInt from 0.1.0-preview.4 (B05-B08), host surface included (JSeal B06).
         ["broiler-vm"] = new(Value: true, TypedArrays: true, DataViewAccessors: true),
+        ["broiler-vm-interpreted"] = new(Value: true, TypedArrays: true, DataViewAccessors: true),
     };
 
     /// <summary>One engine's row of <see cref="BigIntSurfaces"/>.</summary>

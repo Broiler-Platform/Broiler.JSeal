@@ -45,6 +45,29 @@ public partial class JsealConformanceTests
         Assert.Equal([0u, 2u, 5u, 1u, 2u, 5u], handler.Writes);
     }
 
+    /// <summary>What a page puts on <c>Object.prototype</c> is on every object, and answers for none of the host's.</summary>
+    [Theory]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.ExoticObjects)]
+    public void APropertyOfEveryObjectDoesNotAnswerForTheList(string engine)
+    {
+        using var realm = NewRealm(engine);
+        var list = realm.NewExotic(new ListExotic(realm, "a", "b"));
+        realm.DefineValue(realm.Global, "list", list);
+
+        // The names a proxy looks for in its handler, should the provider have made the object of one.
+        realm.EvaluateHostScript(
+            "var ran = [];" +
+            "['get', 'has', 'deleteProperty', 'ownKeys', 'getOwnPropertyDescriptor', 'defineProperty', 'getPrototypeOf', 'setPrototypeOf', 'isExtensible', 'preventExtensions']" +
+            "  .forEach(function (name) { Object.prototype[name] = function () { ran.push(name); return 'planted'; }; });",
+            "test:planted");
+
+        Assert.Equal("a", realm.GetIndex(list, 0).AsString);
+        Assert.False(realm.HasProperty(list, "missing"));
+        Assert.Equal(
+            "a|true|false|0,1|",
+            Eval(realm, "[list[0], '1' in list, 'missing' in list, Object.keys(list), ran].join('|')", "test:planted-reads"));
+    }
+
     [Theory]
     [MemberData(nameof(EnginesDeclaring), JsCapabilities.ExoticObjects)]
     public void AnIndexedSetterRefusesWithTheErrorItRaises(string engine)

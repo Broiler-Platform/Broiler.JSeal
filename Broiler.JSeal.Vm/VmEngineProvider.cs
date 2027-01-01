@@ -13,31 +13,73 @@ namespace Broiler.JSeal.Vm;
 /// </remarks>
 public sealed class VmEngineProvider : IJsEngineProvider
 {
-    /// <inheritdoc />
-    public string Name => "broiler-vm";
+    private readonly VmForm? _asked;
+
+    /// <summary>
+    /// A provider whose realms run as machine code where this process can run it, and interpreted where it
+    /// cannot. <see cref="Execution"/> says which.
+    /// </summary>
+    /// <remarks>
+    /// Interpreting takes two to ten times as long and gives the same answers. A host that would rather not
+    /// start than interpret asks for <see cref="VmExecution.MachineCode"/> by name.
+    /// </remarks>
+    public VmEngineProvider()
+    {
+    }
+
+    /// <summary>A provider whose realms run their programs in one way and in no other.</summary>
+    /// <exception cref="PlatformNotSupportedException">
+    /// Machine code was asked for, and this process cannot run it; see <see cref="CanRunMachineCode"/>.
+    /// </exception>
+    public VmEngineProvider(VmExecution execution)
+    {
+        _asked = execution switch
+        {
+            VmExecution.Interpreted => VmForm.Interpreted,
+            VmExecution.MachineCode => VmForm.MachineCode ?? throw new PlatformNotSupportedException(
+                "This process cannot run machine code Broiler.VM writes: there is none for its processor, or the system " +
+                "does not let it make memory it has written executable."),
+            _ => throw new ArgumentOutOfRangeException(nameof(execution)),
+        };
+    }
+
+    /// <summary>A provider over one form of the test's own.</summary>
+    internal VmEngineProvider(VmForm form) => _asked = form;
+
+    // Found out when first needed, and not when the module initializer makes the registered instance.
+    private VmForm Form => _asked ?? VmForm.MachineCode ?? VmForm.Interpreted;
+
+    /// <summary>
+    /// Whether this process can run machine code the VM writes: its processor is one the VM writes code for,
+    /// and the system lets the process make memory it has written executable.
+    /// </summary>
+    public static bool CanRunMachineCode => VmForm.MachineCode is not null;
+
+    /// <summary>How this provider's realms run their programs.</summary>
+    public VmExecution Execution => Form.Native is null ? VmExecution.Interpreted : VmExecution.MachineCode;
 
     /// <inheritdoc />
-    public string Description =>
-        "The Broiler.VM JavaScript profile, bound through its in-realm host surface.";
+    public string Name { get; internal init; } = "broiler-vm";
+
+    /// <inheritdoc />
+    public string Description => Form.Native is { } native
+        ? $"The Broiler.VM JavaScript profile, run as machine code ({native})."
+        : "The Broiler.VM JavaScript profile, interpreted.";
 
     /// <summary>The capabilities available before realm-specific narrowing.</summary>
     /// <remarks>
     /// <para>
-    /// The provider declares Document plus GuestEval and StructuredClone. Creation removes GuestEval
-    /// when disallowed, and BinaryData or StructuredClone when the realm turns out not to have them.
-    /// Modules and DynamicImport are absent; the module contract is reached only through
-    /// <see cref="EnableModuleContract"/> until I13.
+    /// The provider declares every flag. Creation removes GuestEval when disallowed, and BinaryData, or
+    /// StructuredClone and WorkerRealms, when the realm turns out not to have them.
     /// </para>
     /// <para>
-    /// <b>WorkerRealms is absent although both of its halves run (I18).</b> A realm of this provider
-    /// may be built and driven on any thread, and <c>VmRealm.Detach</c>/<c>Adopt</c> move values
-    /// between two such realms through the profile's own carrier. What does not meet the contract is
-    /// <see cref="IJsClone.Adopt"/>'s promise that a carrier may be adopted more than once: the
-    /// profile makes a carrier holding transferred bytes single-use (VM JSD-0024 section 17), and
-    /// making it repeatable here would need a second serialization after the source buffers are
-    /// already detached, which would break the transfer's failure atomicity. Until an owner decides
-    /// the contract - HTML delivers a transfer to one receiver - the flag stays undeclared, and
-    /// <see cref="EnableWorkerRealms"/> exercises the two halves in tests only.
+    /// Every realm implements <see cref="IJsModules"/>. One whose host opens no map refuses a guest's
+    /// <c>import()</c> as a module nobody can find.
+    /// </para>
+    /// <para>
+    /// A realm may be built and driven on any thread, one thread at a time, and
+    /// <c>VmRealm.Detach</c>/<c>Adopt</c> move values between two such realms through the profile's own
+    /// carrier.
     /// </para>
     /// </remarks>
     public JsCapabilities Capabilities =>
@@ -50,38 +92,26 @@ public sealed class VmEngineProvider : IJsEngineProvider
         JsCapabilities.ReentrantHostCalls |
         JsCapabilities.BinaryData |
         JsCapabilities.StructuredClone |
-        (EnableWorkerRealms ? JsCapabilities.WorkerRealms : JsCapabilities.None);
+        JsCapabilities.Modules |
+        JsCapabilities.DynamicImport |
+        JsCapabilities.WorkerRealms |
+        JsCapabilities.JobContexts;
 
-    /// <summary>
-    /// Declares <see cref="JsCapabilities.WorkerRealms"/>. Internal and test-only: it lets the shared
-    /// worker-realm cases run against this provider's Detach and Adopt without the registered
-    /// provider claiming a capability whose contract it does not fully meet (see
-    /// <see cref="Capabilities"/>).
-    /// </summary>
-    internal bool EnableWorkerRealms { get; init; }
+    /// <summary>The programs of host scripts this provider's realms keep and share, when not the form's.</summary>
+    internal VmScriptCache? Scripts { get; init; }
 
-    /// <summary>
-    /// Builds realms that implement the I09 module contract (<see cref="IJsModules"/>). Internal and
-    /// test-only until I13, like <c>BroilerJsEngineProvider.EnableModuleContract</c>.
-    /// </summary>
-    /// <remarks>
-    /// <b>The registered provider leaves it off, and then nothing changes.</b> A realm built with it
-    /// has a bridge that offers guest <c>import()</c> to the realm's map, and the profile's resolver
-    /// capability registered and answered from that map; one built without it has neither, so a guest
-    /// <c>import()</c> is still refused as a module nobody can find. Neither kind declares
-    /// <see cref="JsCapabilities.Modules"/> or <see cref="JsCapabilities.DynamicImport"/>: I13
-    /// publishes them, and only for the contract behavior the adapter meets.
-    /// </remarks>
-    internal bool EnableModuleContract { get; init; }
+    /// <summary>How many instructions one entry into a realm may run; a test has less patience than a page.</summary>
+    internal ulong InstructionsPerEntry { get; init; } = VmAllowances.InstructionsPerEntry;
 
     /// <inheritdoc />
     public IJsRealm CreateRealm(JsRealmOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        var bridge = EnableModuleContract ? new VmModuleHostBridge() : new VmHostBridge();
-        var sources = new VmSourceProvider(options.AllowGuestEval);
-        var session = VmSession.Open(bridge, sources, EnableModuleContract);
+        var bridge = options.JobContexts is { } contexts ? new VmJobContextBridge(contexts) : new VmHostBridge();
+        var form = Form;
+        var sources = new VmSourceProvider(form, options.AllowGuestEval, Scripts ?? form.Scripts);
+        var session = VmSession.Open(bridge, sources, InstructionsPerEntry);
 
         var capabilities = options.AllowGuestEval
             ? Capabilities
@@ -106,9 +136,7 @@ public sealed class VmEngineProvider : IJsEngineProvider
         if (!bridge.HasClone)
             capabilities &= ~(JsCapabilities.StructuredClone | JsCapabilities.WorkerRealms);
 
-        return bridge is VmModuleHostBridge moduleBridge
-            ? new VmModuleRealm(session, moduleBridge, sources, options, capabilities, Name)
-            : new VmRealm(session, bridge, sources, options, capabilities, Name);
+        return new VmRealm(session, bridge, sources, options, capabilities, Name);
     }
 
     // One instance, however often and from whichever thread it is registered: a new one per call would
