@@ -83,8 +83,8 @@ public class VmAllowanceTests
     }
 
     /// <summary>
-    /// A host function that catches everything saves nothing: the entry ends all the same, and the host that
-    /// made it is told.
+    /// A host function that catches everything saves nothing: the entry ends all the same, the script does not go
+    /// on after it, and the host that made the entry is told.
     /// </summary>
     [Theory]
     [MemberData(nameof(Executions))]
@@ -105,10 +105,76 @@ public class VmAllowanceTests
             return JsValue.Undefined;
         }));
 
+        var reached = 0;
+        realm.DefineValue(realm.Global, "reached", realm.NewMethod("reached", (in JsCall _) => { reached++; return JsValue.Undefined; }));
+
         var ended = Assert.Throws<JsEngineException>(() =>
-            realm.EvaluateClassicScript("run(function () { for (;;); }); 'the script went on'", "test:endless"));
+            realm.EvaluateClassicScript("run(function () { for (;;); }); reached();", "test:endless"));
+        Assert.Equal(0, reached);
         Assert.True(ended.RealmEnded);
         Assert.Contains("instructions", ended.Message);
+    }
+
+    /// <summary>
+    /// Recursion without an end is the script's <c>RangeError</c>, whatever it goes through: its own functions, the
+    /// host's, a handler's, or the engine's alone. A stack that overflows would take this process with it.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Executions))]
+    public void RecursionWithoutAnEndIsARangeErrorWhateverItGoesThrough(VmExecution execution)
+    {
+        using var realm = new VmEngineProvider(execution).CreateRealm(JsRealmOptions.Default);
+        realm.DefineValue(realm.Global, "run", realm.NewMethod("run", (in JsCall call) => call.Realm.Invoke(call[0], JsValue.Undefined), 1));
+        realm.DefineValue(realm.Global, "styled", realm.NewExotic(new Reading(realm)));
+        realm.EvaluateHostScript(
+            "var layers = function (make, last) { for (var i = 0; i < 7000; i++) last = make(last); return last; };" +
+            "var handler = {}, proxy = new Proxy(function () {}, handler); handler.apply = run.bind(null, proxy);" +
+            "var itself = []; itself[0] = itself;" +
+            "var ask = { toString: function () { return styled.text; } };",
+            "test:recursion");
+
+        foreach (var recursion in new[]
+        {
+            "(function f() { f(); })()",
+            "(function f() { run(f); })()",
+            "(function f() { try { run(f); } finally { f.x = 1; } })()",
+            "proxy()",
+            "String(ask)",
+            "itself.flat(Infinity)",
+            "layers(function (p) { return new Proxy(p, {}); }, {}).x",
+            "Object.keys(layers(function (p) { return new Proxy(p, {}); }, {}))",
+            "({}) instanceof layers(function (f) { f = f.bind(null); Object.defineProperty(f, 'name', { value: '' }); return f; }, function () {})",
+            "layers(function (it) { return [1].values().flatMap(function () { return it; }); }, [1].values()).next()",
+        })
+        {
+            Assert.Equal(
+                (recursion, "RangeError"),
+                (recursion, realm.EvaluateClassicScript($"try {{ {recursion}; 'returned' }} catch (e) {{ e.name }}", "test:recursion").AsString));
+        }
+
+        Assert.Equal(Worked, realm.EvaluateHostScript(Work, "test:recursion").AsNumber);
+    }
+
+    /// <summary>A handler whose named value is what the script's <c>ask</c> says it is.</summary>
+    private sealed class Reading(IJsRealm realm) : IJsExotic
+    {
+        public bool TryGetNamed(string name, out JsValue value)
+        {
+            value = name == "text" ? JsValue.String(realm.ToJsString(realm.GetProperty(realm.Global, "ask"))) : JsValue.Missing;
+            return name == "text";
+        }
+
+        public bool TryGetIndex(uint index, out JsValue value)
+        {
+            value = JsValue.Missing;
+            return false;
+        }
+
+        public bool TrySetNamed(string name, JsValue value) => false;
+
+        public uint IndexedLength => 0;
+
+        public IReadOnlyList<string> SupportedNames => ["text"];
     }
 
     /// <summary>A guest's throw and a host's own defect end nothing, and do not say that they did.</summary>

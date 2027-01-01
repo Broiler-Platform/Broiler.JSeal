@@ -28,12 +28,8 @@ public partial class JsealConformanceTests
     /// Script made by tools nests far deeper than script made by hand: a long <c>else if</c> is nested once per
     /// branch, and a bundle wraps functions in functions.
     /// </summary>
-    /// <remarks>
-    /// Source given to <c>eval</c> and to <c>Function</c> is left out: Broiler.VM's compiler has a smaller bound
-    /// for it that no provider can raise (docs/roadmap.md).
-    /// </remarks>
     [Theory]
-    [MemberData(nameof(EnginesDeclaring), JsCapabilities.HostScriptSource)]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.GuestEval | JsCapabilities.HostScriptSource)]
     public async Task ScriptMayNestAsDeeplyAsToolsMakeIt(string engine)
     {
         static string Nested(string open, string inner, string close, int depth) =>
@@ -49,8 +45,19 @@ public partial class JsealConformanceTests
             ("arrays", Nested("[", "1", "]", 450) + ".length"),
         })
         {
-            Assert.Equal((name, 1d), (name, realm.EvaluateHostScript(source, "test:nested").AsNumber));
-            Assert.Equal((name, 1d), (name, realm.EvaluateClassicScript(source, "test:nested").AsNumber));
+            realm.SetProperty(realm.Global, "source", JsValue.String(source));
+
+            foreach (var (way, value) in new[]
+            {
+                ("host", realm.EvaluateHostScript(source, "test:nested")),
+                ("classic", realm.EvaluateClassicScript(source, "test:nested")),
+                ("eval", realm.EvaluateClassicScript("(0, eval)(source)", "test:nested")),
+                ("direct eval", realm.EvaluateClassicScript("(function () { return eval(source); })()", "test:nested")),
+                ("Function", realm.EvaluateClassicScript("new Function('return ' + source)()", "test:nested")),
+            })
+            {
+                Assert.Equal((name, way, 1d), (name, way, value.AsNumber));
+            }
         }
 
         if (!realm.Capabilities.HasFlag(JsCapabilities.Modules))

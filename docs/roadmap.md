@@ -45,29 +45,24 @@ decision, and I19.
 
 Found on the way, and for Broiler.VM to solve before a browser relies on it:
 
-- **A page can end the process.** Three of the profile's functions recurse, or keep something, without a
-  bound, and nothing can catch what follows. `const a = []; a[0] = a; a.flat(Infinity)` overflows the stack;
-  so do a property read, `in` and `Object.keys` through a million nested proxies; and a function bound a
-  million times uses up all memory. `JSON`, string conversion, getters, comparators, replacers, generators
-  and constructors that call themselves do end as a `RangeError`.
 - **`LiveBytes` is not given back while a realm lives.** It counts every buffer, clone carrier, collection
   entry and promise reaction ever made, dropped ones included, and the profile admits at most 2 GiB. A page
   that reads a 1920x1080 canvas back once per frame ends its realm after 258 frames. As machine code the
   dropped buffers also stay in memory, 1.6 GB after 200 frames, until the realm's own collector next runs,
-  and large buffers do not make it run; interpreted, the .NET collector takes them.
+  and large buffers do not make it run; interpreted, the .NET collector takes them. Strings are not counted
+  at all, so a page that keeps enough of them uses up the machine's memory, and ends the process with it.
 - **A new `import()` root keeps its own copy of every module it shares with others.** A page that loads its
   parts one by one, all sharing 190 KB of source, holds 9 MB more for each. A program that could name a
   module the realm has and what it exports, without its text, would end that.
 - **A realm's local time is UTC and its default locale `en-US`**, whatever the user's are; a composition
   cannot state either (VM JSD-0053 section 7).
-- **`String.prototype.split` with a string charges the rest of the text for every piece**, so its fuel grows
-  with the square of the text: splitting 300 KB into 30,000 lines spends more than four billion. Loops inside
-  other functions are charged too little: an entry's ten billion last `Array.prototype.reverse` over a length
-  of 2^53 half an hour.
-- **Source for `eval` and `Function` may nest 64 deep and nobody can say otherwise**, where script and
-  modules may be given 512: 20 functions in each other, or 60 branches of an `else if`, are its end.
-- **A script goes on for a while when a host function swallows the end of its allowance**, until the next
-  time it is charged; the profile promises to end it as soon as the host function returns.
+- **Loops inside built-in functions are charged too little.** An entry's ten billion last
+  `Array.prototype.reverse` over a length of 2^53 half an hour.
+
+Found with them and repaired there, in `0.1.0-preview.7` as well: a page could end the process, by recursion
+inside the engine or through a host function; splitting a text was charged for its square; source for `eval`
+and `Function` could nest only 64 deep; and a script went on for a while after a host function had swallowed
+the end of its allowance.
 
 **Where the prepared adoption is.** Several statuses below name a patch file, such as
 `jseal-vm-next3-over-normal.patch`. Those are not in this repository and are not meant to be: they
