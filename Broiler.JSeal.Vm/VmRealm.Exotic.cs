@@ -86,7 +86,9 @@ internal partial class VmRealm
             return JsHostValue.Boolean(asked.Invoke(forward, JsHostValue.Undefined, arguments).AsBoolean());
         }, length: 4);
 
+        // A proxy looks up every trap by name, so what a page puts on Object.prototype must not be found here.
         var traps = realm.NewObject();
+        realm.SetPrototype(traps, JsHostValue.Null);
         realm.DefineValue(traps, "set", set);
 
         proxy = realm.Construct(constructor, [exotic, traps]);
