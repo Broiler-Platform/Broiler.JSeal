@@ -273,6 +273,7 @@ optional contract (see [Modules](#modules)), whose source labels come from the h
 | `SourceLabel` for guest throws and syntax errors leaving a source member | Yes | Yes |
 | `SourceLine` for a syntax error in the supplied text | Parser line when trusted; none at end of input, for an unterminated token, or for text with a lone CR, U+2028 or U+2029 | Front-end line; none for text with a backquote and a backslash-continued line |
 | `SourceColumn` | Not reported | Front-end UTF-16 column, with the line |
+| `Message` for a syntax error in the supplied text | Parser text, usually with the parser's own position, even where no `SourceLine` is reported | The refusal and the front end's reason, with the position when `SourceLine` is reported |
 | `ScriptStackTrace` and guest `error.stack` | Engine text with `label:line,column` frames | Guest `error.stack` with `script:label:line:column` frames; `ScriptStackTrace` is None |
 
 Only the label is always present. A reported syntax-error line is the ECMAScript line in the
@@ -283,6 +284,18 @@ source bytes and always runs entry `main`, so the label cannot reach VM compilat
 frames. A VM source-name, diagnostic and stack API is an upstream follow-up. The
 [source identity tests](../Broiler.JSeal.Tests/JsealConformanceTests.SourceIdentity.cs) keep
 guaranteed metadata separate from provider-specific stack details.
+
+A message's wording is the provider's and not a contract. Broiler.VM's reads as a refused module's does:
+
+```text
+SyntaxError: the host script app.js is not a program this profile admits: 2101:UnexpectedToken at 1:9: the grammar admits no `;` at this point
+```
+
+Where no line is reported, the message leaves out ` at 1:9` and keeps the reason. A host that prints
+`SourceLine` and `SourceColumn` beside the message therefore names the position twice. The provider
+gives a script's reason to the host only: the `SyntaxError` a page catches, from its own `eval` or
+`Function` or from a host function that evaluates broken text, says no more than that the text was
+refused. A host that puts the message into an event of the page's shows it the reason.
 
 ## Capabilities and limits
 
