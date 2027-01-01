@@ -520,6 +520,10 @@ sees it stops feeding the realm timers and events, disposes of it and tells the 
 a page that has crashed. What a realm *holds* is one amount for all of its life, 2 GiB, and
 [is not given back yet](roadmap.md).
 
+Source may nest as deeply as the VM's compiler can take: 170 functions in each other, or 500 branches of one
+`else if`. Source given to `eval` and `Function` keeps the compiler's own bound, an eighth of that, and
+deeper source is a `SyntaxError`.
+
 Both the contracts and this provider are marked compatible with Native AOT, and the package check publishes
 its VM consumer that way: one executable that still writes and runs machine code.
 

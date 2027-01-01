@@ -462,7 +462,7 @@ internal sealed class VmModuleMap : IJsModuleMap
     {
         var text = loaded.Text!;
         var label = loaded.Label ?? key;
-        var requests = JsCompiler.Requests(text, SliceParseOptions.Module);
+        var requests = JsCompiler.Requests(text, VmSourceProvider.Module);
         var diagnostic = requests.Succeeded ? null : requests.Diagnostics.FirstOrDefault();
 
         string? attributed = null;
@@ -481,7 +481,7 @@ internal sealed class VmModuleMap : IJsModuleMap
 
         if (diagnostic is null && attributed is null)
         {
-            var alone = JsCompiler.Compile([], [new JsModuleUnit(key, text, SliceParseOptions.Module, [])], new JsCompileRequest());
+            var alone = JsCompiler.Compile([], [new JsModuleUnit(key, text, VmSourceProvider.Module, [])], new JsCompileRequest());
 
             if (!alone.Succeeded)
                 diagnostic = alone.Diagnostics.FirstOrDefault();
@@ -740,7 +740,7 @@ internal sealed class VmModuleMap : IJsModuleMap
                     queue.Enqueue(target);
             }
 
-            units.Add(new JsModuleUnit(source.Key, source.Text, SliceParseOptions.Module, resolutions));
+            units.Add(new JsModuleUnit(source.Key, source.Text, VmSourceProvider.Module, resolutions));
         }
 
         var compiled = JsCompiler.Compile([], units, new JsCompileRequest());

@@ -54,6 +54,8 @@ Found on the way, and for Broiler.VM to solve before a browser relies on it:
   cannot state either (VM JSD-0053 section 7).
 - **`String.prototype.split` with a string charges the rest of the text for every piece**, so its fuel grows
   with the square of the text: splitting 300 KB into 30,000 lines spends more than four billion.
+- **Source for `eval` and `Function` may nest 64 deep and nobody can say otherwise**, where script and
+  modules may be given 512: 20 functions in each other, or 60 branches of an `else if`, are its end.
 - **A script goes on for a while when a host function swallows the end of its allowance**, until the next
   time it is charged; the profile promises to end it as soon as the host function returns.
 

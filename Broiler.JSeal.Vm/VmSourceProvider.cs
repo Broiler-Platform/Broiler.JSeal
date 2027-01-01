@@ -36,6 +36,22 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
     /// <summary>What this provider presents its answers as.</summary>
     private static readonly VmArtifactDescriptor Answered = VmForm.Artifact("broiler-jseal-vm://source-provider");
 
+    /// <summary>How a module is parsed: see <see cref="Script"/>.</summary>
+    internal static readonly SliceParseOptions Module =
+        new(SliceGoal.Module, allowTopLevelAwait: true, SliceParseOptions.MaximumSupportedNestingDepth);
+
+    /// <summary>
+    /// How a script is parsed: nested as deeply as the compiler can take, which is eight times what it takes
+    /// unasked. Twenty functions in each other or sixty branches of an <c>else if</c> were too many before,
+    /// and tools that make script make more.
+    /// </summary>
+    /// <remarks>
+    /// The compiler works on a stack of its own that is made for it. The text of an <c>eval</c> keeps the
+    /// smaller bound, because the compiler lets nobody say otherwise for that.
+    /// </remarks>
+    private static readonly SliceParseOptions Script =
+        new(SliceGoal.Script, allowTopLevelAwait: false, SliceParseOptions.MaximumSupportedNestingDepth);
+
     private readonly bool _allowGuestEval;
     private readonly VmScriptCache _scripts;
     private VmRealm.SourceKind? _awaited;
@@ -109,6 +125,9 @@ internal sealed class VmSourceProvider : IVmArtifactProvider
 
         if (!JsCompiler.TryReadProgramRequest(payload, out var script))
             return VmArtifactProviderAnswer.Refused(VmReason.MalformedEncoding);
+
+        if (!script.Options.IsEval)
+            script = script with { Options = Script };
 
         // A dynamic import() in a host or classic script is resolved against the script's label.
         if (embedder)
