@@ -30,9 +30,6 @@ public partial class JsealConformanceTests
     private static readonly IReadOnlyDictionary<(string Engine, string Case), string> ScriptGoalGaps =
         new Dictionary<(string, string), string>
         {
-            [("broiler-js", nameof(AConflictingScriptIsRefusedBeforeItCreatesAnything))] =
-                "the pinned Broiler.JavaScript 0.1.0-preview.3 JSContext.Eval runs no GlobalDeclarationInstantiation " +
-                "checks, so a script redeclaring an earlier script's let, or a let over a var, is evaluated",
             [("broiler-js", nameof(DynamicSourceIsEvalCodeAndItsLexicalDeclarationsDoNotPersist))] =
                 "the Broiler.JS provider evaluates dynamic source through the same JSContext.Eval as a script, so " +
                 "its let persists and its var is non-configurable; a PerformEval route is a provider follow-up",

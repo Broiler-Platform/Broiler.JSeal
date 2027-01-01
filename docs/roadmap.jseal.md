@@ -531,6 +531,9 @@ this plan, not additional approval steps.
   patch exists but is not landed or packaged. Handing a permissive realm's `eval`, `Function` or
   ShadowRealm into a restricted realm grants compilation on Broiler.JS (the language asks the
   callee's realm); Broiler.VM refuses the foreign handle.
+  *Closed 2027-01-01 with the pin of Broiler.JS `0.1.0-preview.13`:* a ShadowRealm's context forwards the
+  question to the realm that made it, and `importValue` loads modules. The review that the stub's test
+  asked for is `AModuleInAShadowRealmCompilesOnlyWhatTheRealmThatMadeItMay`, which took its place.
 - **J05 follow-up.** `Invoke` and `Construct` on both providers now refuse a non-function handle with
   the realm's TypeError before any Proxy trap runs. Guest-level calls of a noncallable Proxy with an
   `apply` trap still run the trap on the pinned Broiler.JS engine; the Broiler.JS working tree now throws the

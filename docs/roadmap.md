@@ -64,6 +64,13 @@ inside the engine or through a host function; splitting a text was charged for i
 and `Function` could nest only 64 deep; and a script went on for a while after a host function had swallowed
 the end of its allowance.
 
+**Update 2027-01-01: pins moved to Broiler.VM `0.1.0-preview.9` and Broiler.JavaScript `0.1.0-preview.13`.**
+Dates are written with plain spaces on both engines, as in every browser. On Broiler.JS, a spread, a rest
+pattern and `JSON.stringify` copy the names an exotic object supplies, a script that redeclares an earlier
+script's `let`, `const` or class is refused before it declares anything, and code inside a ShadowRealm is held
+to the evaluation policy of the realm that made it. Each was a recorded gap or an open review here, and is now
+asserted.
+
 **Where the prepared adoption is.** Several statuses below name a patch file, such as
 `jseal-vm-next3-over-normal.patch`. Those are not in this repository and are not meant to be: they
 hold the code that only compiles against Broiler.VM host APIs no package carries yet, kept outside

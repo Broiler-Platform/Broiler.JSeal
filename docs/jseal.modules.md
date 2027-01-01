@@ -606,6 +606,11 @@ reason:
   restricted-eval realm, and disposal of the map and of the realm) fail by the refusal above.
   `DynamicImportFollowsTheMapsOptions` fails because a host script's `import()` meets the engine's
   own global loader, which resolves through the adapter's `Resolve` and finds nothing.
+  It finds a module only by its internal name, which is its source label: `import('mem:/main')` in a
+  script gives a module of the map that is linked, and since Broiler.JS `0.1.0-preview.12`
+  `new ShadowRealm().importValue('mem:/main', name)` runs a copy of it in the ShadowRealm. The host is
+  asked about neither. Nothing the map has not loaded is reachable this way, and routing both through
+  the map belongs to I12.
 
 Deviations recorded on `0.1.0-preview.1` and not re-probed on `0.1.0-preview.3`, and not yet covered
 by a shared case:

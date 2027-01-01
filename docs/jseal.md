@@ -141,12 +141,9 @@ handler raises from any of its hooks, made by `Error` or `DomError`, is the page
 
 **A copy of an exotic object has what the handler supplies.** `Object.assign`, an object spread, a rest
 pattern and `JSON.stringify` take the entries below `IndexedLength` and the `SupportedNames`, as
-`Object.keys` lists them, beside the ordinary properties. Broiler.VM always asks the object. **Broiler.JS
-does not meet this yet:** it reads the property storage of an ordinary object directly in the last three,
-and the pinned `0.1.0-preview.11` gives a provider no way to tell it not to, so the supported names are
-missing there until a release carries
-[Broiler.JS#1244](https://github.com/Broiler-Platform/Broiler.JS/pull/1244). A recorded gap in the
-shared exotic cases pins this, so that a fix fails the suite until the gap is removed.
+`Object.keys` lists them, beside the ordinary properties. Broiler.JS reads the property storage of an
+ordinary object directly in the last three, so the provider's exotic object tells it not to; Broiler.VM
+always asks the object.
 
 **`IJsExotic.IndexedLength` describes a dense range.** Every index below this exclusive bound must
 be supplied by `TryGetIndex`; returning true with `undefined` represents a present entry. The range
@@ -230,14 +227,13 @@ every route refused: each function kind's constructor reached through a prototyp
 `bind` or `Reflect`; ShadowRealm `evaluate` reached indirectly, subclassed or nested; promise jobs and
 async continuations; string timer callbacks; interop globals and `import('clr')`; and structured
 clone into a restricted worker realm. No route compiles. Broiler.JS raises its evaluation hook on the
-realm that constructed a ShadowRealm, so `evaluate` is refused there. Code already running inside a
-ShadowRealm asks the child context, which nothing subscribes to (VM decision JSD-0030 follow-up
-SR-6), and SR-6 remains open upstream. That code is unreachable only while `evaluate` is refused
-and `importValue` is unimplemented. A test pins the pinned package's synchronous "not implemented"
-`TypeError` from `importValue`, so any package that changes it fails and forces SR-6 to be
-reviewed; the test cannot tell a fixed `importValue` from an unfixed one, and has to be replaced by
-one that loads an `eval`-calling module once `importValue` loads modules. Broiler.VM rejects
-`importValue` with a `TypeError`.
+realm that constructed a ShadowRealm, so `evaluate` is refused there, and code already running inside a
+ShadowRealm is held to the same policy: its context forwards each question to the realm that made it
+(VM decision JSD-0030 follow-up SR-6). The route to such code without `evaluate` is `importValue`, which
+loads modules only in a realm with a module map: a
+[test of the module adapter](../Broiler.JSeal.Tests/BroilerJsModuleAdapterTests.cs) loads one that tries
+`eval`, `Function` and a nested ShadowRealm, and each is refused in a restricted realm and compiles in a
+permissive one. Without a map the promise rejects, as it does on Broiler.VM.
 
 The policy belongs to the realm whose `eval`, `Function` or ShadowRealm is called, as ECMAScript's
 HostEnsureCanCompileStrings specifies. A restricted realm's own functions compile nothing even when

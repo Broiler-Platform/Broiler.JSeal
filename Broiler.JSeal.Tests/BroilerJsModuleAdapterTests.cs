@@ -218,9 +218,55 @@ public class BroilerJsModuleAdapterTests
         Assert.False(realm is IJsModules);
     }
 
-    private static IJsRealm ModuleRealm(out IJsModuleMap map, Host host)
+    /// <summary>
+    /// A module that <c>importValue</c> loads into a ShadowRealm compiles a string only where the realm
+    /// that made the ShadowRealm may, as it runs and when it is called afterwards.
+    /// </summary>
+    /// <remarks>
+    /// <b>This is the route that needs no <c>evaluate</c></b>, which a restricted realm is refused. Code in
+    /// the ShadowRealm asks the host on the ShadowRealm's own context, which no host ever sees; the engine
+    /// forwards the question to the context that made it, where the provider answers (VM decision
+    /// JSD-0030, follow-up SR-6). The permissive realm is the control: there every route compiles.
+    /// </remarks>
+    [Theory]
+    [InlineData(true, "made:42")]
+    [InlineData(false, "refused:SyntaxError")]
+    public async Task AModuleInAShadowRealmCompilesOnlyWhatTheRealmThatMadeItMay(bool allowGuestEval, string expected)
     {
-        var realm = new BroilerJsEngineProvider { EnableModuleContract = true }.CreateRealm(JsRealmOptions.Default);
+        var host = new Host
+        {
+            ["mem:/main"] = """
+                const probe = (route) => { try { return 'made:' + route(); } catch (e) { return 'refused:' + e.name; } };
+                const routes = [
+                    () => (0, eval)('6 * 7'),
+                    () => eval('6 * 7'),
+                    () => Function('return 6 * 7')(),
+                    () => (() => 0).constructor('return 6 * 7')(),
+                    () => new ShadowRealm().evaluate('6 * 7'),
+                ];
+                export const loading = routes.map(probe).join();
+                export const later = () => routes.map(probe).join();
+                """,
+        };
+        using var realm = ModuleRealm(out var map, host, new JsRealmOptions { AllowGuestEval = allowGuestEval });
+        await host.Load(realm, map, "./main");
+
+        realm.EvaluateClassicScript(
+            "var loading, later;" +
+            "var settle = function (name) { return function (e) { globalThis[name] = e.name + ': ' + e.message; }; };" +
+            "var shadow = new ShadowRealm();" +
+            "shadow.importValue('mem:/main', 'loading').then(function (v) { loading = v; }, settle('loading'));" +
+            "shadow.importValue('mem:/main', 'later').then(function (f) { later = f(); }, settle('later'));",
+            "test:shadow-module");
+        host.RunUntilIdle(realm);
+
+        var every = string.Join(',', Enumerable.Repeat(expected, 5));
+        Assert.Equal((every, every), (realm.GetProperty(realm.Global, "loading").AsString, realm.GetProperty(realm.Global, "later").AsString));
+    }
+
+    private static IJsRealm ModuleRealm(out IJsModuleMap map, Host host, JsRealmOptions? options = null)
+    {
+        var realm = new BroilerJsEngineProvider { EnableModuleContract = true }.CreateRealm(options ?? JsRealmOptions.Default);
         map = ((IJsModules)realm).OpenModuleMap(host, new JsModuleOptions());
         return realm;
     }

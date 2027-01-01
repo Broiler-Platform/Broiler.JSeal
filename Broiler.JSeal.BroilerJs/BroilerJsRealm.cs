@@ -97,18 +97,17 @@ internal partial class BroilerJsRealm : IJsRealm
         // entry point, which is what the host members reach, so this refuses the page without touching
         // anything this repository runs.
         //
-        // Two routes used to get past it, and both are closed in the engine: a dynamic function built
-        // from no arguments returned before the dispatch, and ShadowRealm.prototype.evaluate never
-        // raised it. What remains is code already running INSIDE a ShadowRealm, which dispatches on the
-        // child context nothing subscribes to (VM decision JSD-0030, follow-up SR-6). It is
-        // unreachable while evaluate is refused and importValue is unimplemented, and has to be
-        // revisited when importValue loads modules; the child context is built inside the engine's
-        // ShadowRealm constructor, so there is nothing here to subscribe to. The upstream fix is for
-        // the child to forward its hook to the context that created it.
+        // Three routes used to get past it, and all are closed in the engine: a dynamic function built
+        // from no arguments returned before the dispatch, ShadowRealm.prototype.evaluate never raised
+        // it, and code already running INSIDE a ShadowRealm dispatched on the child context, which the
+        // engine builds itself and nothing here can subscribe to (VM decision JSD-0030, follow-up
+        // SR-6). The child now forwards each question to the context that created it, so this
+        // subscription answers for it too, and importValue, which puts a module there without
+        // evaluate, is no way around it.
         // AnArgumentlessDynamicFunctionIsRefusedInARealmThatForbidsGuestEvaluation and
-        // ShadowRealmEvaluatesNothingInARealmThatForbidsGuestEvaluation pin both routes;
-        // JsealConformanceTests.GuestEvalRoutes pins every other route and that importValue is still
-        // the engine's unimplemented stub, which is what keeps SR-6 unreachable.
+        // ShadowRealmEvaluatesNothingInARealmThatForbidsGuestEvaluation pin the first two routes,
+        // BroilerJsModuleAdapterTests.AModuleInAShadowRealmCompilesOnlyWhatTheRealmThatMadeItMay the
+        // third, and JsealConformanceTests.GuestEvalRoutes every other one.
         //
         // Replacing the eval and Function globals was considered and rejected: Function.prototype
         // .constructor reaches the compiler without either binding, so the stub would be a fence with
