@@ -240,6 +240,30 @@ public partial class JsealConformanceTests
             Uncaught(realm, "call(function () { try { fail(); } catch (error) { error.message = 'changed'; throw error; } })"));
     }
 
+    /// <summary>
+    /// The reason a text was refused, which only the host is told, comes back to it once through the script
+    /// whose host function evaluated the text. A script that catches the error is not told, and does not pass
+    /// the reason on by throwing the error again.
+    /// </summary>
+    [Theory(SkipTestWithoutData = true)]
+    [MemberData(nameof(VmEngines))]
+    public void TheReasonForARefusedTextReachesTheHostThroughTheScriptThatLoadedIt(string engine)
+    {
+        using var realm = NewRealm(engine);
+
+        InstallHostFunctions(realm, static realm => realm.Error(JsErrorKind.Error, "unused"));
+        realm.DefineValue(realm.Global, "load", realm.NewMethod("load", static (in JsCall call) =>
+            call.Realm.EvaluateClassicScript("var x = ;", "test:loaded")));
+
+        const string refused = "SyntaxError: the host script test:loaded is not a program this profile admits";
+        const string reported = $"{refused}: 2101:UnexpectedToken at 1:9: {NoSemicolonHere}";
+
+        Assert.Equal(reported, Uncaught(realm, "load()"));
+        Assert.Equal(reported, Uncaught(realm, "call(function () { call(load); })"));
+        Assert.Equal(refused, Eval(realm, "(function () { try { load(); } catch (error) { return String(error); } })()"));
+        Assert.Equal(refused, Uncaught(realm, "try { load(); } catch (error) { throw error; }"));
+    }
+
     /// <summary>An error of a script's in the words of its engine: Broiler.JS leaves the name out.</summary>
     private static string GuestText(string engine, string name, string message) =>
         IsVm(engine) ? $"{name}: {message}" : message;
