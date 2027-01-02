@@ -118,9 +118,10 @@ internal partial class VmRealm
             {
                 var failure = _sources.RequestedFailure;
                 var placed = MayMiscountLines(source) ? null : failure;
+                var text = VmThrow.TextOf(thrown);
                 var message = failure is null
-                    ? thrown.Message
-                    : $"{thrown.Message}: {Reason(failure, withPosition: placed is not null)}";
+                    ? text
+                    : $"{text}: {Reason(failure, withPosition: placed is not null)}";
 
                 throw new JsEngineException(message, VmMarshal.Wrap(thrown.Thrown), thrown)
                 {

@@ -110,7 +110,7 @@ internal partial class VmRealm
         }
         catch (JsEngineException raised) when (!raised.Thrown.IsMissing)
         {
-            throw realm.Throw(VmMarshal.Unwrap(raised.Thrown));
+            throw VmThrow.ToGuest(realm, raised);
         }
     }
 

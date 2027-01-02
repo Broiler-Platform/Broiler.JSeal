@@ -41,6 +41,10 @@ internal partial class VmRealm
     /// It answers rather than throws, so a body reads <c>throw realm.Error(...)</c> and the compiler
     /// knows the path ends. The value inside it is built by the engine's own error constructor, so
     /// <c>e instanceof TypeError</c> holds for the page rather than only the name matching.
+    /// <para>
+    /// The exception's own message names the kind as well, as the profile's does for an error a script
+    /// throws. It is what the host reads if no script catches this one (<see cref="VmThrow"/>).
+    /// </para>
     /// </remarks>
     public Exception Error(JsErrorKind kind, string message)
     {
@@ -56,7 +60,7 @@ internal partial class VmRealm
         return InStep<Exception>(realm =>
         {
             var raised = realm.Error(vmKind, message ?? string.Empty);
-            return new JsEngineException(raised.Message, VmMarshal.Wrap(raised.Thrown), raised);
+            return new JsEngineException(Headline(vmKind.ToString(), raised.Message), VmMarshal.Wrap(raised.Thrown), raised);
         });
     }
 
@@ -93,8 +97,12 @@ internal partial class VmRealm
             JsHostValue[] arguments = [JsHostValue.String(detail), JsHostValue.String(wanted)];
             var raised = realm.Construct(constructor, arguments);
 
-            return new JsEngineException(wanted + ": " + detail, VmMarshal.Wrap(raised));
+            return new JsEngineException(Headline(wanted, detail), VmMarshal.Wrap(raised));
         });
     }
+
+    /// <summary>An error in one line, as the profile writes one: its name, and its message if it has one.</summary>
+    private static string Headline(string name, string message) =>
+        message.Length == 0 ? name : name + ": " + message;
 }
 
