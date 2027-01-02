@@ -209,6 +209,81 @@ public partial class JsealConformanceTests
     }
 
     /// <summary>
+    /// A write that the handler declines makes an ordinary property, also where the handler answers the name: the page can
+    /// change it again, list it and delete it.
+    /// </summary>
+    /// <remarks>
+    /// The bridge's <c>element.style</c> answers every name, and leaves to the page one that is no CSS property, such as
+    /// <c>msTransform</c>. To an engine that property exists before it is written to, and ECMAScript then defines its value
+    /// alone. What else it is has to come from what the handler answered.
+    /// </remarks>
+    [Theory]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.ExoticObjects)]
+    public void AWriteTheHandlerDeclinesMakesAnOrdinaryProperty(string engine)
+    {
+        using var realm = NewRealm(engine);
+        AssertHas(realm, JsCapabilities.ExoticObjects);
+
+        realm.DefineValue(realm.Global, "style", realm.NewExotic(new AnsweringExotic()));
+        realm.EvaluateHostScript(
+            "function attributes(name) { var d = Object.getOwnPropertyDescriptor(style, name); return [d.value, d.writable, d.enumerable, d.configurable].join(' '); }",
+            "test:declined-attributes");
+
+        // The handler answers a name, and has no indices.
+        foreach (var (name, before) in new[] { ("msTransform", "answered"), ("7", "undefined") })
+        {
+            string Ask(string step) => Eval(realm, $"(function (name) {{ 'use strict'; {step} }})('{name}')", "test:declined-write");
+
+            Assert.Equal(before, Ask("return String(style[name]);"));
+            Assert.Equal("1", Ask("style[name] = 1; return String(style[name]);"));
+            Assert.Equal("1 true true true", Ask("return attributes(name);"));
+            Assert.Equal("3", Ask("style[name] = 2; style[name]++; return String(style[name]);"));
+            Assert.Equal("true", Ask("return String(Object.keys(style).includes(name));"));
+            Assert.Equal(before, Ask("delete style[name]; return String(style[name]);"));
+        }
+
+        // A symbol is no name: the handler has none, so this is a property like any other.
+        Assert.Equal("false false", Eval(realm, "var mark = Symbol('mark'); [mark in style, Symbol.iterator in style].join(' ')", "test:symbol-absent"));
+        Assert.Equal("2 true true true", Eval(realm, "(function () { 'use strict'; style[mark] = 1; style[mark] = 2; return attributes(mark); })()", "test:symbol-write"));
+
+        Assert.Equal("1 true true true", Eval(realm, "(Object.assign(style, { assigned: 1 }), attributes('assigned'))", "test:declined-assign"));
+        Assert.Equal("1 true true true", Eval(realm, "(Reflect.set({}, 'received', 1, style), attributes('received'))", "test:declined-receiver"));
+    }
+
+    /// <summary>
+    /// A definition that leaves something out leaves it as it is, for a name or an index that the handler supplies as for any
+    /// property; where there is none yet, it is false.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.ExoticObjects)]
+    public void ADefinitionKeepsWhatItLeavesOutOfWhatTheHandlerSupplies(string engine)
+    {
+        foreach (var (name, definition, expected) in new[]
+        {
+            ("any", "{ value: 1 }", "1 true true true"),
+            ("any", "{ enumerable: false }", "answered true false true"),
+            ("any", "{ writable: false, configurable: false }", "answered false true false"),
+            ("any", "{}", "answered true true true"),
+            ("any", "{ get: function () { return 'got'; } }", "undefined undefined true true"),
+            ("0", "{ value: 1 }", "1 false true true"),
+            ("0", "{ value: 1, writable: true }", "1 true true true"),
+            ("absent", "{ value: 1 }", "1 false false false"),
+        })
+        {
+            using var realm = NewRealm(engine);
+            AssertHas(realm, JsCapabilities.ExoticObjects);
+
+            realm.DefineValue(realm.Global, "style", realm.NewExotic(new AnsweringExotic { IndexedLength = 1 }));
+
+            Assert.Equal(expected, Eval(
+                realm,
+                "(function () { var d = Object.getOwnPropertyDescriptor(Object.defineProperty(style, '" + name + "', " + definition + "), '" + name + "');" +
+                " return [String(d.value), String(d.writable), d.enumerable, d.configurable].join(' '); })()",
+                "test:partial-definition"));
+        }
+    }
+
+    /// <summary>
     /// A deletion on an exotic object reaches the handler, not only the ordinary property.
     /// </summary>
     /// <remarks>
@@ -435,6 +510,31 @@ public partial class JsealConformanceTests
         public IReadOnlyList<string> SupportedNames => _items.Keys.ToArray();
 
         public uint IndexedLength => 0;
+    }
+
+    /// <summary>
+    /// An <see cref="IJsExotic"/> that answers every name but <c>absent</c> and takes no write, as <c>element.style</c> does
+    /// with what is no CSS property.
+    /// </summary>
+    private sealed class AnsweringExotic : IJsExotic
+    {
+        public uint IndexedLength { get; init; }
+
+        public bool TryGetNamed(string name, out JsValue value)
+        {
+            value = JsValue.String("answered");
+            return name is not "absent";
+        }
+
+        public bool TryGetIndex(uint index, out JsValue value)
+        {
+            value = JsValue.String("element");
+            return index < IndexedLength;
+        }
+
+        public bool TrySetNamed(string name, JsValue value) => false;
+
+        public IReadOnlyList<string> SupportedNames => [];
     }
 
     /// <summary>
