@@ -162,6 +162,55 @@ internal sealed class BroilerJsExoticObject : JSObject
         return result;
     }
 
+    /// <summary>
+    /// Defines a named property, and takes what the descriptor leaves open from the one the object has
+    /// said it has: what the handler supplies under the name is an own property to everybody who asks
+    /// (<see cref="GetOwnPropertyDescriptor"/>), and the engine's storage knows nothing of it.
+    /// </summary>
+    /// <remarks>
+    /// <b>A plain assignment is the case that matters.</b> Where the handler declines a write to a name it
+    /// supplies, the engine finds an own property and defines its value alone, as ECMA-262 10.1.9.2 has it
+    /// (from Broiler.JS 0.1.0-preview.12). On a name its storage does not have, each attribute left open
+    /// is false: <c>element.style.anything = 1</c> made a read-only property, and the next assignment was
+    /// lost, or threw in strict mode.
+    /// </remarks>
+    public override JSValue DefineProperty(in KeyString name, JSObject descriptor)
+    {
+        // What the host defines leaves nothing open, and it defines every member of an object this way,
+        // so that much is found out by reads alone. An undefined value is told from a missing one below.
+        if (Reads(KeyStrings.enumerable) && Reads(KeyStrings.configurable) &&
+            ((Reads(KeyStrings.value) && Reads(KeyStrings.writable)) || Reads(KeyStrings.get) || Reads(KeyStrings.set)))
+        {
+            return base.DefineProperty(in name, descriptor);
+        }
+
+        if (base.GetOwnPropertyDescriptor(name.ToJSValue()) is not JSObject &&
+            _handler.TryGetNamed(name.ToString(), out var supplied))
+        {
+            if (!Has(KeyStrings.get) && !Has(KeyStrings.set))
+            {
+                Complete(KeyStrings.value, BroilerJsMarshal.Unwrap(supplied));
+                Complete(KeyStrings.writable, JSBoolean.True);
+            }
+
+            Complete(KeyStrings.enumerable, JSBoolean.True);
+            Complete(KeyStrings.configurable, JSBoolean.True);
+        }
+
+        return base.DefineProperty(in name, descriptor);
+
+        // The record is the engine's or the provider's own, with the fields that were given and no others.
+        bool Reads(KeyString field) => !descriptor[field].IsUndefined;
+
+        bool Has(KeyString field) => descriptor.GetOwnPropertyDescriptor(field.ToJSValue()) is JSObject;
+
+        void Complete(KeyString field, JSValue value)
+        {
+            if (!Has(field))
+                descriptor.FastAddValue(field, value, JSPropertyAttributes.EnumerableConfigurableValue);
+        }
+    }
+
     /// <inheritdoc />
     /// <remarks>
     /// An indexed setter is asked first, and only for a write to this object itself; see

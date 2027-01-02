@@ -438,6 +438,67 @@ public partial class JsealConformanceTests
     }
 
     /// <summary>
+    /// A name the handler supplies and does not take a write to becomes an ordinary property by an
+    /// assignment, and one that can be assigned again.
+    /// </summary>
+    /// <remarks>
+    /// <b>This is <c>element.style</c></b>, which answers for every name and takes only those of CSS
+    /// properties; a page keeps the rest on it as on any object. In strict mode a lost write throws.
+    /// </remarks>
+    [Theory]
+    [MemberData(nameof(EnginesDeclaring), JsCapabilities.ExoticObjects | JsCapabilities.HostScriptSource)]
+    public void AWriteTheHandlerDeclinesLeavesAPropertyThatCanBeWrittenAgain(string engine)
+    {
+        using var realm = NewRealm(engine);
+        AssertHas(realm, JsCapabilities.ExoticObjects | JsCapabilities.HostScriptSource);
+
+        foreach (var (write, expected) in new[]
+        {
+            ("o.named = 5; o.named = 6", "6"),
+            ("o.named = 5; o.named++", "6"),
+            ("o['na' + 'med'] = 5; o['na' + 'med'] += 2", "7"),
+            ("o.other = 5; o.other = 6; o.named = o.other", "6"),
+            ("Reflect.set(o, 'named', 5); Reflect.set(o, 'named', 6)", "6"),
+            ("var p = new Proxy(o, {}); p.named = 5; p.named = 6", "6"),
+            ("o.named = 5; delete o.named", "supplied"),
+            ("o.named = undefined", "undefined"),
+            ("o.named = undefined; o.named = 6", "6"),
+        })
+        {
+            realm.DefineValue(realm.Global, "o", realm.NewExotic(new DecliningExotic()));
+            Assert.Equal((write, expected), (write, Eval(realm, $"(function () {{ 'use strict'; {write}; return String(o.named); }})()", "test:exotic-declined")));
+        }
+
+        // It is as any assignment leaves it, and the handler's is supplied again once it is gone.
+        realm.DefineValue(realm.Global, "o", realm.NewExotic(new DecliningExotic()));
+        Assert.Equal(
+            """{"value":5,"writable":true,"enumerable":true,"configurable":true}""",
+            Eval(realm, "o.named = 5; JSON.stringify(Object.getOwnPropertyDescriptor(o, 'named'))", "test:exotic-declined-descriptor"));
+    }
+
+    /// <summary>Supplies one name, and takes no write.</summary>
+    private sealed class DecliningExotic : IJsExotic
+    {
+        public bool TryGetNamed(string name, out JsValue value)
+        {
+            value = name == "named" ? JsValue.String("supplied") : JsValue.Missing;
+            return name == "named";
+        }
+
+        public bool TryGetIndex(uint index, out JsValue value)
+        {
+            value = JsValue.Missing;
+            return false;
+        }
+
+        public bool TrySetNamed(string name, JsValue value) => false;
+
+        public IReadOnlyList<string> SupportedNames => ["named"];
+
+        public uint IndexedLength => 0;
+    }
+
+    /// <summary>
     /// An <see cref="IJsExotic"/> that records what it was asked, so the ordering rule can be
     /// asserted from the handler's side as well as from the value's.
     /// </summary>
