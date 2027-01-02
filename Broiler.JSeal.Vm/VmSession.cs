@@ -33,11 +33,11 @@ internal sealed class VmSession : IDisposable
 
     /// <summary>
     /// Builds the realm <paramref name="bridge"/> is handed, or throws having disposed whatever part of
-    /// it was built.
+    /// it was built. Its local time is <paramref name="timeZone"/>'s for as long as it lives.
     /// </summary>
-    internal static VmSession Open(VmHostBridge bridge, VmSourceProvider sources, ulong instructions)
+    internal static VmSession Open(VmHostBridge bridge, VmSourceProvider sources, ulong instructions, string timeZone)
     {
-        var profile = sources.Form.Profile(bridge);
+        var profile = sources.Form.Profile(bridge, timeZone);
         var catalog = VmCatalog.CreateBuilder().Add(profile).Build();
         var created = VmRuntime.Create(catalog, Options(sources, VmAllowances.For(profile, instructions)));
 
