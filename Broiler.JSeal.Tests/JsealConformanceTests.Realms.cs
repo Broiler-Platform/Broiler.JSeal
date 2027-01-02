@@ -53,6 +53,25 @@ public partial class JsealConformanceTests
         }
     }
 
+    [Theory]
+    [MemberData(nameof(Engines))]
+    public void LocalTimeIsThatOfTheProcess(string engine)
+    {
+        using var realm = NewRealm(engine);
+
+        // A page shows its reader times of the reader's day. Both halves of the year: a zone found by its offset
+        // today would pass one of them.
+        foreach (var instant in new[] { DateTimeOffset.FromUnixTimeSeconds(1_800_000_000), DateTimeOffset.FromUnixTimeSeconds(1_815_000_000) })
+        {
+            var local = TimeZoneInfo.ConvertTime(instant, TimeZoneInfo.Local);
+            var date = $"new Date({instant.ToUnixTimeMilliseconds()})";
+
+            Assert.Equal(
+                $"{local.Hour},{local.Minute},{0 - local.Offset.TotalMinutes},{instant.ToUnixTimeMilliseconds()}",
+                Eval(realm, $"[{date}.getHours(), {date}.getMinutes(), {date}.getTimezoneOffset(), new Date({local.Year}, {local.Month - 1}, {local.Day}, {local.Hour}, {local.Minute}, {local.Second}).getTime()].join()", "test:local-time"));
+        }
+    }
+
     // ── re-entrancy and worker realms ──────────────────────────────────────────────────────────
 
     [Theory]

@@ -64,10 +64,13 @@ internal sealed class VmForm
     /// </remarks>
     internal byte[] Bootstrap => _bootstrap.Value;
 
-    /// <summary>The profile, with every optional surface; Intl and Temporal need the locale data handed over.</summary>
-    internal VmProfileDescriptor Profile(IJsHostSurface surface) =>
+    /// <summary>
+    /// The profile, with every optional surface, whose local time is <paramref name="timeZone"/>'s, UTC for none. Intl,
+    /// Temporal and a zone's name need the locale data handed over.
+    /// </summary>
+    internal VmProfileDescriptor Profile(IJsHostSurface surface, string? timeZone = null) =>
         JavaScriptProfile.DescriptorOverUniversalBytecode(
-            _form, new JsComposition { HostSurface = surface, IntlData = JsCldrData.Instance });
+            _form, new JsComposition { HostSurface = surface, IntlData = JsCldrData.Instance, TimeZone = timeZone });
 
     /// <summary>What an artifact of this form is presented as, by <paramref name="caller"/>.</summary>
     internal static VmArtifactDescriptor Artifact(string caller) => new(

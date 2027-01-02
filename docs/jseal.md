@@ -478,9 +478,11 @@ The [VM provider](../Broiler.JSeal.Vm/VmEngineProvider.cs) owns one runtime, ver
 and instance per realm. It takes what the profile installs for its command line and for test262
 (`print`, `read` and `$262`) off the global before any script runs. Every optional surface of the
 profile is admitted, Intl and Temporal with the CLDR data of `Broiler.VM.Profile.JavaScript.Intl`.
-**Local time is UTC and the default locale is `en-US`** in every VM realm, whatever the host's are: the
-profile takes neither from its composition yet (VM JSD-0053 section 7), where Broiler.JS uses the
-process's. It reuses the active execution step
+**Local time is the process's**, as on Broiler.JS: the VM asks no machine for its zone, so the provider looks
+it up for each realm and tells the VM its IANA name, which a name of Windows is translated to. The rules are
+those of the time zone database the VM carries, where Broiler.JS reads the system's. A zone the VM has no name for
+is its offset at the moment the realm is made. **The default locale is `en-US`** in every VM realm, whatever the
+host's is, where Broiler.JS uses the process's. The provider reuses the active execution step
 for callbacks and opens a host turn for external calls. Promises, buffer reads and writes, and deletions on an exotic object are operations of
 the profile's host surface and reach no global a page can replace; an indexed setter goes through
 `Proxy` and `Reflect.set`, both captured when the realm was created. These mechanisms
