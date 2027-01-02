@@ -12,34 +12,6 @@ public partial class JsealConformanceTests
 {
     // ── exotic objects ─────────────────────────────────────────────────────────────────────────
 
-    /// <summary>
-    /// Exotic cases a provider is known to answer wrongly, and why. Such a row must still FAIL, so a
-    /// fixed provider cannot keep a stale entry; see <see cref="AssertExoticCase"/>.
-    /// </summary>
-    private static readonly IReadOnlyDictionary<(string Engine, string Case), string> ExoticGaps =
-        new Dictionary<(string, string), string>
-        {
-            [("broiler-js", nameof(ACopyOfAnExoticObjectHasItsIndicesAndItsSupportedNames))] =
-                "the pinned Broiler.JavaScript 0.1.0-preview.11 copies only an object's property storage in a spread, a rest " +
-                "pattern and JSON.stringify, where the supported names are not, and declares the member that makes it ask the " +
-                "object (JSObject.UseObservableSpreadCopy) private protected; Broiler.JS#1244 and pin update, with the " +
-                "override in BroilerJsExoticObject restored",
-        };
-
-    /// <summary>Runs a case, or, for a recorded gap, requires the case's own assertions to fail.</summary>
-    private static void AssertExoticCase(string engine, string contractCase, Action run)
-    {
-        if (!ExoticGaps.TryGetValue((engine, contractCase), out var gap))
-        {
-            run();
-            return;
-        }
-
-        var failure = Record.Exception(run);
-        Assert.True(failure is not null, $"'{engine}' / {contractCase} now passes; remove its gap ({gap}).");
-        Assert.IsAssignableFrom<Xunit.Sdk.XunitException>(failure);
-    }
-
     [Theory]
     [MemberData(nameof(EnginesDeclaring), JsCapabilities.ExoticObjects | JsCapabilities.HostScriptSource)]
     public void AnOrdinaryPropertyWinsOverTheExoticHandler(string engine)
@@ -176,10 +148,9 @@ public partial class JsealConformanceTests
     /// way it is made.
     /// </summary>
     /// <remarks>
-    /// <b>Broiler.JS loses the names in a spread, a rest pattern and <c>JSON.stringify</c></b>, so that
-    /// <c>JSON.stringify(localStorage)</c> is <c>{}</c>. It reads the property storage of an object there,
-    /// unless the object says that its properties are not in it, which the pinned engine does not let a
-    /// provider do; see <see cref="ExoticGaps"/>.
+    /// <b>Broiler.JS lost the names in a spread, a rest pattern and <c>JSON.stringify</c></b>, so that
+    /// <c>JSON.stringify(localStorage)</c> was <c>{}</c>. It reads the property storage of an object there,
+    /// unless the object says that its properties are not in it.
     /// </remarks>
     [Theory]
     [MemberData(nameof(EnginesDeclaring), JsCapabilities.ExoticObjects)]
@@ -192,15 +163,11 @@ public partial class JsealConformanceTests
         realm.DefineValue(collection, "item", JsValue.String("the method"));
         realm.DefineValue(realm.Global, "collection", collection);
 
-        // The copies that must have the names are the ones a recorded gap may cover.
-        AssertExoticCase(engine, nameof(ACopyOfAnExoticObjectHasItsIndicesAndItsSupportedNames), () =>
-        {
-            const string Whole = """{"0":"element 0","1":"element 1","item":"the method","named":"named:named"}""";
-            Assert.Equal(Whole, Eval(realm, "JSON.stringify(collection)", "test:exotic-json"));
-            Assert.Equal($$"""[{"in":{{Whole}}}]""", Eval(realm, "JSON.stringify([{ in: collection }])", "test:exotic-json-nested"));
-            Assert.Equal(Whole, Eval(realm, "JSON.stringify({ ...collection })", "test:exotic-spread"));
-            Assert.Equal(Whole, Eval(realm, "JSON.stringify((function ({ ...rest }) { return rest; })(collection))", "test:exotic-rest"));
-        });
+        const string Whole = """{"0":"element 0","1":"element 1","item":"the method","named":"named:named"}""";
+        Assert.Equal(Whole, Eval(realm, "JSON.stringify(collection)", "test:exotic-json"));
+        Assert.Equal($$"""[{"in":{{Whole}}}]""", Eval(realm, "JSON.stringify([{ in: collection }])", "test:exotic-json-nested"));
+        Assert.Equal(Whole, Eval(realm, "JSON.stringify({ ...collection })", "test:exotic-spread"));
+        Assert.Equal(Whole, Eval(realm, "JSON.stringify((function ({ ...rest }) { return rest; })(collection))", "test:exotic-rest"));
 
         // What a pattern names is not in the rest, and what a replacer drops is not in the text. Neither
         // has the name, so these hold on every engine: whatever else a copy has is there.

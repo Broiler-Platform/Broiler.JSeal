@@ -40,7 +40,7 @@ compiled once per process, and `IJsRealm.RunTurn` lets a host make one entry of 
 `0.1.0-preview.7`: realms run as machine code, also in a Native AOT application, or interpreted where a
 process may run none; every entry into a realm has an allowance of its own, and a host is told when one ends
 the realm (`JsEngineException.RealmEnded`); and a host says which of its contexts a guest's job runs in
-(`JobContexts`). With `0.1.0-preview.8`, the pin since, a realm's local time is the process's. Open in JSeal:
+(`JobContexts`). With `0.1.0-preview.8`, a realm's local time is the process's. Open in JSeal:
 Broiler.JS's module gaps with the `ModuleSupport` decision, and I19.
 
 Found on the way, and for Broiler.VM to solve before a browser relies on it:
@@ -63,6 +63,13 @@ Found with them and repaired there, in `0.1.0-preview.7` as well: a page could e
 inside the engine or through a host function; splitting a text was charged for its square; source for `eval`
 and `Function` could nest only 64 deep; and a script went on for a while after a host function had swallowed
 the end of its allowance.
+
+**Update 2027-01-01: pins moved to Broiler.VM `0.1.0-preview.9` and Broiler.JavaScript `0.1.0-preview.13`.**
+Dates are written with plain spaces on both engines, as in every browser. On Broiler.JS, a spread, a rest
+pattern and `JSON.stringify` copy the names an exotic object supplies, a script that redeclares an earlier
+script's `let`, `const` or class is refused before it declares anything, and code inside a ShadowRealm is held
+to the evaluation policy of the realm that made it. Each was a recorded gap or an open review here, and is now
+asserted.
 
 **Where the prepared adoption is.** Several statuses below name a patch file, such as
 `jseal-vm-next3-over-normal.patch`. Those are not in this repository and are not meant to be: they

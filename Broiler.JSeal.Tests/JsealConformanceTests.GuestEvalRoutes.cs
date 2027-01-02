@@ -95,29 +95,24 @@ public partial class JsealConformanceTests
     }
 
     /// <summary>
-    /// <c>ShadowRealm.prototype.importValue</c> is still the pinned engine's unimplemented stub in a
-    /// restricted realm.
+    /// <c>ShadowRealm.prototype.importValue</c> loads nothing in a restricted realm without a module map.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>This pins why the one route Broiler.JS leaves open is unreachable, not that it is closed.</b>
-    /// Code running inside a ShadowRealm asks the child context whether it may compile, and nothing
-    /// subscribes to the child (VM decision JSD-0030, follow-up SR-6). With <c>evaluate</c> refused,
-    /// the only other way to put code into the child is <c>importValue</c>, which the pinned engine
-    /// answers with a synchronous <c>TypeError</c> saying it is not implemented. Any change to that
-    /// answer - a different error, a promise, a fulfilment - fails here, so a package that starts
-    /// loading modules through <c>importValue</c> cannot arrive without SR-6 being reviewed again.
+    /// <b>It is the one way into a ShadowRealm that the restriction does not close itself.</b> With
+    /// <c>evaluate</c> refused, a module is the only code a restricted page can put there, and no realm
+    /// a registered provider builds has a module loader on Broiler.JS, so the promise rejects.
+    /// Broiler.VM has no <c>importValue</c> that loads, and rejects as well.
     /// </para>
     /// <para>
-    /// It cannot tell a fixed <c>importValue</c> from an unfixed one: no realm this repository builds
-    /// can serve the child a module whose body calls <c>eval</c>. When importValue is implemented,
-    /// this test has to be replaced by one that serves such a module and asserts the
-    /// <c>SyntaxError</c>. Broiler.VM rejects importValue with a TypeError.
+    /// What happens once a module does load there is Broiler.JS's alone to answer and is pinned by
+    /// <see cref="BroilerJsModuleAdapterTests.AModuleInAShadowRealmCompilesOnlyWhatTheRealmThatMadeItMay"/>:
+    /// code inside the ShadowRealm is held to this realm's policy.
     /// </para>
     /// </remarks>
     [Theory]
     [MemberData(nameof(EnginesDeclaring), JsCapabilities.Promises)]
-    public void ShadowRealmImportValueIsStillUnimplementedInARealmThatForbidsGuestEvaluation(string engine)
+    public void ShadowRealmImportValueLoadsNothingInARealmThatForbidsGuestEvaluation(string engine)
     {
         using var restricted = NewRealm(engine, new JsRealmOptions { AllowGuestEval = false });
         AssertHas(restricted, JsCapabilities.Promises);
@@ -142,7 +137,7 @@ public partial class JsealConformanceTests
         var outcome = restricted.ToJsString(restricted.GetProperty(restricted.Global, "imported"));
         var expected = engine switch
         {
-            "broiler-js" => "threw:TypeError:ShadowRealm.prototype.importValue is not implemented",
+            "broiler-js" => "rejected:TypeError:ShadowRealm.prototype.importValue could not import \"./module.js\"",
             _ when IsVm(engine) => "rejected:TypeError:'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",
             _ => "absent",
         };

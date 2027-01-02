@@ -44,6 +44,9 @@ public partial class JsealConformanceTests
             ("new Intl.NumberFormat('de-DE').format(1234.5)", "1.234,5"),
             ("(1234.5).toLocaleString('de-DE')", "1.234,5"),
             ("new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(2026, 11, 31)))", "31.12.2026"),
+            // The spaces are plain ones, as in every browser: a page splits such a text at ' '.
+            ("new Date(Date.UTC(2026, 11, 31, 21, 5)).toLocaleTimeString('en-US', { timeZone: 'UTC' })", "9:05:00 PM"),
+            ("new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).formatRange(Date.UTC(2026, 11, 3), Date.UTC(2026, 11, 5))", "Dec 3 \u2013 5"),
             ("['z', '\u00e4', 'a'].sort(new Intl.Collator('de').compare).join()", "a,\u00e4,z"),
             ("new Intl.PluralRules('en', { type: 'ordinal' }).select(2)", "two"),
             ("Temporal.PlainDate.from('2026-12-31').add({ days: 1 }).toString()", "2027-01-01"),
