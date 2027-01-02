@@ -1,4 +1,5 @@
 ﻿using Broiler.JavaScript.BuiltIns.Boolean;
+using Broiler.JavaScript.BuiltIns.Number;
 using Broiler.JavaScript.BuiltIns.String;
 using Broiler.JavaScript.Runtime;
 using Broiler.JavaScript.Storage;
@@ -154,13 +155,69 @@ internal sealed class BroilerJsExoticObject : JSObject
     }
 
     /// <inheritdoc />
+    /// <remarks>See <see cref="KeepWhatIsLeftOut"/>.</remarks>
+    public override JSValue DefineProperty(in KeyString key, JSObject descriptor)
+    {
+        KeepWhatIsLeftOut(key.ToJSValue(), descriptor);
+        return base.DefineProperty(in key, descriptor);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>See <see cref="KeepWhatIsLeftOut"/>.</remarks>
     public override JSValue DefineProperty(uint key, JSObject descriptor)
     {
+        KeepWhatIsLeftOut(new JSNumber(key), descriptor);
         var result = base.DefineProperty(key, descriptor);
         if (!result.IsBoolean || result.BooleanValue)
             _materialized.Remove(key);
         return result;
     }
+
+    /// <summary>
+    /// Completes the definition of a name that the handler answers and the storage does not have: what it
+    /// leaves out stays as <see cref="GetOwnPropertyDescriptor"/> describes the property.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>An assignment that the handler declines is such a definition.</b> The property exists, so the engine
+    /// defines no more than its value, as ECMAScript's OrdinarySetWithOwnDescriptor says. The storage would take
+    /// everything else for false: a page's own name on <c>element.style</c>, whose handler answers any name, became
+    /// a property that it could not change, list or delete, and the next assignment threw in strict code.
+    /// </para>
+    /// <para>
+    /// For a property in its storage the engine does the same itself, in the same way: the descriptor is the engine's
+    /// or this provider's, never the page's.
+    /// </para>
+    /// </remarks>
+    private void KeepWhatIsLeftOut(JSValue name, JSObject descriptor)
+    {
+        // A host's definition leaves nothing out, and most objects get a dozen of them as they are made. Its
+        // descriptor is the one without a prototype (BroilerJsRealm.MemberDescriptor).
+        if (descriptor.GetPrototypeOf() is not JSObject)
+            return;
+
+        JSObject? supplied = null;
+        foreach (var field in Gives(KeyStrings.get) || Gives(KeyStrings.set) ? AccessorFields : DataFields)
+        {
+            if (Gives(field))
+                continue;
+
+            if (supplied is null)
+            {
+                Sync();
+                supplied = base.GetOwnPropertyDescriptor(name) is JSObject ? null : Supplied(name);
+                if (supplied is null)
+                    return;
+            }
+
+            descriptor.FastAddValue(field, supplied[field], JSPropertyAttributes.EnumerableConfigurableValue);
+        }
+
+        bool Gives(KeyString field) => descriptor.GetOwnProperties(create: false).HasKey(field.Key);
+    }
+
+    private static readonly KeyString[] AccessorFields = [KeyStrings.enumerable, KeyStrings.configurable];
+    private static readonly KeyString[] DataFields = [KeyStrings.value, KeyStrings.writable, .. AccessorFields];
 
     /// <inheritdoc />
     /// <remarks>
@@ -244,7 +301,7 @@ internal sealed class BroilerJsExoticObject : JSObject
         if (base.HasProperty(propertyKey) is JSBoolean { BooleanValue: true } present)
             return present;
 
-        return _handler.TryGetNamed(propertyKey.ToString(), out _)
+        return !propertyKey.IsSymbol && _handler.TryGetNamed(propertyKey.ToString(), out _)
             ? JSBoolean.True
             : JSBoolean.False;
     }
@@ -312,11 +369,15 @@ internal sealed class BroilerJsExoticObject : JSObject
         Sync();
 
         var ordinary = base.GetOwnPropertyDescriptor(name);
-        if (ordinary is JSObject)
-            return ordinary;
+        return ordinary is JSObject ? ordinary : Supplied(name) ?? ordinary;
+    }
 
-        if (!_handler.TryGetNamed(name.ToString(), out var supplied))
-            return ordinary;
+    /// <summary>The descriptor of a property that the handler supplies, or null where it has none of that name.</summary>
+    /// <remarks>A symbol is no name, and the handler is not asked about one.</remarks>
+    private JSObject? Supplied(JSValue name)
+    {
+        if (name.IsSymbol || !_handler.TryGetNamed(name.ToString(), out var supplied))
+            return null;
 
         var descriptor = new JSObject();
         descriptor.FastAddValue(KeyStrings.value, BroilerJsMarshal.Unwrap(supplied), JSPropertyAttributes.EnumerableConfigurableValue);

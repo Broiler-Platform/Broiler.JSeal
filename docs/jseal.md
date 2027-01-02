@@ -139,6 +139,12 @@ The Broiler.JS provider checks ordinary presence before reading; the VM adapter 
 lookups for names found on the prototype chain, complementing the VM's own-property check. An error a
 handler raises from any of its hooks, made by `Error` or `DomError`, is the page's to catch.
 
+**A name that the handler answers exists, and is writable, enumerable and configurable.** When
+`TrySetNamed` declines a write to it, the assignment makes an ordinary property that is so too, and a
+definition that leaves one of these out leaves it as it was. An engine defines only the value of a property
+that exists, so the provider has to add the rest from what the handler answered; Broiler.VM does it itself.
+A symbol is no name, and the handler is not asked about one.
+
 **A copy of an exotic object has what the handler supplies.** `Object.assign`, an object spread, a rest
 pattern and `JSON.stringify` take the entries below `IndexedLength` and the `SupportedNames`, as
 `Object.keys` lists them, beside the ordinary properties. Broiler.JS reads the property storage of an
